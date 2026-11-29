@@ -1,0 +1,13 @@
+# Issue chooser configuration.
+# Blank issues are disabled so reports carry the context the templates ask for.
+# Security vulnerabilities must not be filed as issues — see SECURITY.md (GitHub shows a
+# "Report a vulnerability" link here when private vulnerability reporting is enabled for the repository).
+blank_issues_enabled: false
+# To add links, uncomment and point them at this repository's URLs:
+# contact_links:
+#   - name: Security policy
+#     url: https://github.com/<owner>/<repo>/security/policy
+#     about: Report vulnerabilities privately, never in a public issue.
+#   - name: Questions and ideas
+#     url: https://github.com/<owner>/<repo>/discussions
+#     about: Ask usage questions or discuss ideas before opening a feature request.

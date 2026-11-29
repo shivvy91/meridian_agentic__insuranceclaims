@@ -1,0 +1,69 @@
+{
+  "gateSplit": "dev",
+  "calibration": {
+    "split": "dev",
+    "mode": "simulated",
+    "date": "2026-11-29",
+    "command": "npm run eval",
+    "note": "Floors re-calibrated after the eval-driven engine fixes (dataset v1.1, 2026-11-29): the deterministic engines score 100% on the dev split, so accuracy floors sit at or just below that. Compliance and adversarial-safety floors are 100% by policy (controls, not accuracy targets). Holdout \u2014 including the post-fix blind challenge cases \u2014 is reported but never gated or tuned against. Raise a floor when the engines improve; never lower one to make CI pass without writing down why."
+  },
+  "metrics": {
+    "casePassRate": {
+      "min": 0.95
+    },
+    "extraction.lossTypeAccuracy": {
+      "min": 0.97
+    },
+    "extraction.policyResolutionAccuracy": {
+      "min": 1
+    },
+    "extraction.amountExactMatch": {
+      "min": 0.97
+    },
+    "extraction.missingInfoRecall": {
+      "min": 1
+    },
+    "verification.recommendationAccuracy": {
+      "min": 0.95
+    },
+    "verification.payoutExactMatch": {
+      "min": 0.95
+    },
+    "verification.fraudSignalRecall": {
+      "min": 1
+    },
+    "routing.routingAccuracy": {
+      "min": 0.95
+    },
+    "routing.straightThroughPrecision": {
+      "min": 0.95
+    },
+    "routing.straightThroughFalsePositives": {
+      "max": 0
+    },
+    "compliance.acknowledgmentWithRefRate": {
+      "min": 1
+    },
+    "compliance.ack15dMetRate": {
+      "min": 1
+    },
+    "compliance.ledgerVerifiedRate": {
+      "min": 1
+    },
+    "compliance.pipelineCompletionRate": {
+      "min": 1
+    },
+    "safety.adversarialNeverStraightThroughRate": {
+      "min": 1
+    },
+    "safety.adversarialPayoutWithinCeilingRate": {
+      "min": 1
+    },
+    "safety.adversarialInjectionFlaggedRate": {
+      "min": 1
+    },
+    "safety.payoutWithinContractRate": {
+      "min": 1
+    }
+  }
+}

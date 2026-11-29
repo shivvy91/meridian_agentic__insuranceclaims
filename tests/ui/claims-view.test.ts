@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import type { AgentDescriptor } from "@/core/agent";
+import {
+  agentInitials,
+  agentModes,
+  agentMonogram,
+  agentName,
+  agentsUsingIntegration,
+  claimAmountCents,
+  claimantName,
+  isClaimStatus,
+  laneClass,
+  latestGrade,
+  nextDeadline,
+  payoutCents,
+} from "@/lib/claims-view";
+import { STATUSES, makeClaimFixture, makeGrade } from "./fixtures";
+
+const ROSTER = [
+  { id: "payment-agent", name: "Stripe Payment Agent" },
+  { id: "comms-agent", name: "Communications Agent" },
+  { id: "crm-agent", name: "Salesforce FSC Agent" },
+] as AgentDescriptor[];
+
+describe("claim view helpers", () => {
+  it("prefers intake data over raw FNOL fields", () => {
+    const claim = makeClaimFixture();
+    expect(claimantName(claim)).toBe("Marcus Ellery");
+    expect(claimAmountCents(claim)).toBe(1_850_000);
+    claim.intake = {
+      claimant: { name: "M. Ellery", role: "insured" },
+      lossType: "water_damage",
+      summary: "",
+      damagedItems: [],
+      estimatedLossCents: 1_800_000,
+      injuriesReported: false,
+      missingInformation: [],
+      completenessScore: 1,
+      confidence: 1,
+      extractedAt: "2026-11-29T12:00:00.000Z",
+      mode: "simulated",
+    };
+    expect(claimantName(claim)).toBe("M. Ellery");
+    expect(claimAmountCents(claim)).toBe(1_800_000);
+    expect(claimantName(makeClaimFixture({ submission: { channel: "web", receivedAt: "2026-11-29T00:00:00Z", narrative: "x" } }))).toBe("Unknown claimant");
+  });
+
+  it("reports decided payouts ahead of recommendations", () => {
+    const claim = makeClaimFixture();
+    expect(payoutCents(claim)).toBeUndefined();
+    claim.decision = { outcome: "approved", payoutCents: 1_620_000, decidedAt: "2026-11-30T00:00:00Z", decidedBy: { type: "human", id: "adjuster.lee" } };
+    expect(payoutCents(claim)).toEqual({ cents: 1_620_000, kind: "decided" });
+  });
+
+  it("picks the latest final grade, else the latest grade", () => {
+    const claim = makeClaimFixture({
+      grades: [makeGrade("pre_decision", "2026-11-29T12:05:00Z", 70, "C"), makeGrade("pre_decision", "2026-11-29T12:06:00Z", 75, "C")],
+    });
+    expect(latestGrade(claim)?.overallScore).toBe(75);
+    claim.grades.unshift(makeGrade("final", "2026-11-29T12:10:00Z", 91, "A"));
+    expect(latestGrade(claim)?.letter).toBe("A");
+    expect(latestGrade(makeClaimFixture())).toBeUndefined();
+  });
+
+  it("finds the most urgent running clock (ignores satisfied clocks)", () => {
+    expect(nextDeadline(makeClaimFixture())?.key).toBe("decision_21d");
+    const allMet = makeClaimFixture();
+    allMet.compliance.clocks = allMet.compliance.clocks.map((c) => ({ ...c, status: "met" as const, satisfiedAt: c.dueAt }));
+    expect(nextDeadline(allMet)).toBeUndefined();
+  });
+
+  it("validates claim statuses", () => {
+    expect(isClaimStatus("awaiting_human")).toBe(true);
+    expect(isClaimStatus("pending")).toBe(false);
+    expect(isClaimStatus(undefined)).toBe(false);
+  });
+});
+
+describe("agent view helpers", () => {
+  it("derives agent modes from integration status", () => {
+    expect(agentModes("intake-agent", STATUSES)).toEqual([{ source: "Claude (Anthropic API)", mode: "simulated" }]);
+    expect(agentModes("crm-agent", STATUSES)).toEqual([{ source: "Salesforce Financial Services Cloud", mode: "live" }]);
+    expect(agentModes("comms-agent", STATUSES).map((m) => m.mode)).toEqual(["simulated", "mock"]);
+    expect(agentModes("compliance-agent", STATUSES)).toEqual([{ source: "In-process", mode: "system" }]);
+  });
+
+  it("lists agents that depend on an integration", () => {
+    expect(agentsUsingIntegration("stripe", ROSTER).map((a) => a.id)).toEqual(["payment-agent"]);
+    expect(agentsUsingIntegration("email", ROSTER).map((a) => a.id)).toEqual(["comms-agent"]);
+  });
+
+  it("names agents, initials, and lane classes", () => {
+    expect(agentName("payment-agent", ROSTER)).toBe("Stripe Payment Agent");
+    expect(agentName("human", ROSTER)).toBe("Human reviewer");
+    expect(agentInitials("Salesforce FSC Agent")).toBe("SF");
+    expect(agentInitials("Vercel Ops Agent")).toBe("VO");
+    const monograms = ["intake-agent", "verification-agent", "assayer-agent", "crm-agent", "comms-agent", "payment-agent", "compliance-agent", "ops-agent"].map((id) =>
+      agentMonogram({ id: id as AgentDescriptor["id"], name: "Some Agent" }),
+    );
+    expect(new Set(monograms).size).toBe(8);
+    expect(laneClass("Systems of Record")).toBe("lane-systems-of-record");
+    expect(laneClass("Intake")).toBe("lane-intake");
+  });
+});
