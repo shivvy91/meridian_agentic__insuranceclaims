@@ -55,7 +55,7 @@ export interface EdgeRoute {
   label?: { text: string; x: number; y: number };
 }
 
-export interface MapLayout {
+export interface CharterLayout {
   width: number;
   height: number;
   lanes: LaneBox[];
@@ -154,7 +154,7 @@ function simplify(points: Point[]): Point[] {
   });
 }
 
-export function computeMapLayout(charter: ProcessCharter, order: readonly StepId[]): MapLayout {
+export function computeCharterLayout(charter: ProcessCharter, order: readonly StepId[]): CharterLayout {
   const g = GEOMETRY;
   const columns = columnOrder(charter, order);
   const lanes = laneOrder(charter, columns);

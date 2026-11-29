@@ -5,6 +5,8 @@
  *    getDatabase caches by dir, so ":memory:" would be shared), its single ledger, simulated LLM, mock
  *    integrations, the sample policy book, the default Process Charter, and a fixed clock.
  *  - makeClaim(scenarioId) — a validated ClaimRecord for a demo scenario via createClaimRecord (not persisted).
+ *  - makeInsightDeps(opts?) — a real service on its own temp store plus the InsightDeps its runtime hands to
+ *    src/insights modules (same db, ledger, clock), for testing those modules directly.
  *
  * TEST_NOW is captured once at load. It is "fixed" for the run yet aligned with SAMPLE_POLICIES, whose
  * dates are relative to module-load time — a calendar-fixed clock would push scenario loss dates outside
@@ -22,10 +24,12 @@ import type { AuditLedger } from "@/core/ledger";
 import { createLlmClient } from "@/core/llm";
 import { buildAgentContext } from "@/core/orchestrator";
 import { createPolicyRepository } from "@/core/policy-repo";
-import { deepMerge, ledgerFor, type DeepPartial } from "@/core/runtime";
+import { createMeridian, deepMerge, insightDepsOf, ledgerFor, type DeepPartial } from "@/core/runtime";
+import type { MeridianService } from "@/core/service";
 import type { AgentId, ClaimRecord, FnolSubmission, ProcessCharter, StepId } from "@/core/types";
 import { SAMPLE_POLICIES } from "@/data/policies";
 import { getScenario } from "@/data/scenarios";
+import type { InsightDeps } from "@/insights/deps";
 import { createIntegrations } from "@/integrations";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -111,4 +115,24 @@ export async function makeClaim(
   const now = opts.now ?? TEST_NOW;
   const db = opts.db ?? (claimIdDb ??= freshDatabase());
   return createClaimRecord(db, scenarioSubmission(scenarioId, now, opts.overrides), opts.charter ?? DEFAULT_PROCESS_CHARTER, now);
+}
+
+export interface InsightDepsOptions {
+  /** Fixed instant or a movable clock (default TEST_NOW, fixed). */
+  now?: Date | (() => Date);
+  config?: DeepPartial<AppConfig>;
+  /** Replaces deps.llm only (e.g. a scripted or hostile model); the service's own agents keep the simulated client. */
+  llm?: LlmClient;
+}
+
+/**
+ * A real MeridianService on a fresh temp store (simulated LLM, mock integrations) and the InsightDeps of its
+ * runtime: `deps.db` and `deps.ledger` are the service's own, so anything written through one is visible through
+ * the other. Call src/insights functions with `deps`; drive the pipeline with `meridian`.
+ */
+export function makeInsightDeps(opts: InsightDepsOptions = {}): { meridian: MeridianService; deps: InsightDeps } {
+  const now = typeof opts.now === "function" ? opts.now : fixedClock(opts.now ?? TEST_NOW);
+  const meridian = createMeridian({ now, config: deepMerge({ llm: { mode: "simulated" } } as DeepPartial<AppConfig>, opts.config) });
+  const deps = insightDepsOf(meridian);
+  return { meridian, deps: opts.llm ? { ...deps, llm: opts.llm } : deps };
 }

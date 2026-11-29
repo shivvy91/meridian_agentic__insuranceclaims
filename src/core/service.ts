@@ -8,19 +8,31 @@ import type { CrmRecord } from "./integrations";
 import type {
   AuditEvent,
   ClaimRecord,
+  CohortOptions,
+  CohortResult,
+  CohortStatus,
   CommunicationRecord,
   DashboardMetrics,
   CalibrationEntry,
   DeploymentRecord,
+  DossierManifest,
+  DraftingRun,
   FnolSubmission,
   HumanReviewInput,
   IntegrationStatus,
   LedgerVerification,
   CharterAmendment,
+  CharterVersionRef,
   ProcessCharter,
+  ProvingRun,
+  ProvingScenario,
   OpsReport,
   Policy,
+  RoutingPolicy,
+  RoutingThresholdKey,
   SlaSweepResult,
+  SourceDocument,
+  SourceKind,
 } from "./types";
 
 export interface SubmitOptions {
@@ -73,4 +85,30 @@ export interface MeridianService {
   seedDemo(): Promise<ClaimRecord[]>;
   /** Wipes all data (claims, ledger, mocks). */
   reset(): Promise<void>;
+
+  /* Process insights (derived read models over the claim store and the ledger; src/insights) */
+  listCharterVersions(): Promise<CharterVersionRef[]>;
+  getCharterVersion(version: string): Promise<ProcessCharter | undefined>;
+  /** Operator config and the stricter-of routing in force under the active charter. */
+  routingInForce(): Promise<{ operator: RoutingPolicy; effective: RoutingPolicy; charterVersion: string }>;
+  cohortStatus(): Promise<CohortStatus>;
+  /** Resets the store, then plays the seeded synthetic history through the real pipeline. Refused unless all integrations are mock. */
+  seedCohort(opts?: CohortOptions): Promise<CohortResult>;
+  /** Read-only replay; persists the result and audits one event with counts. */
+  runProvingRun(scenario: ProvingScenario, requestedBy: string): Promise<ProvingRun>;
+  listProvingRuns(): Promise<ProvingRun[]>;
+  /** Files a tighten-only threshold change as a proposed amendment (source "impact_study"). A person must still accept it. */
+  proposeThresholdAmendment(input: { key: RoutingThresholdKey; to: number; proposedBy: string; provingRunId?: string }): Promise<CharterAmendment>;
+  recordDossierPublished(manifest: DossierManifest, publishedBy: string): Promise<void>;
+
+  /* Sourcebook */
+  listSources(): Promise<SourceDocument[]>;
+  addSource(input: { title: string; kind: SourceKind; text: string }, addedBy: string): Promise<SourceDocument>;
+  /** Adds the shipped synthetic sample documents; idempotent by content hash. */
+  loadSampleSources(addedBy: string): Promise<SourceDocument[]>;
+  /** One audited LLM task with a deterministic simulation; every finding is verified in code. Changes nothing in the charter. */
+  draftFromSource(sourceId: string, requestedBy: string): Promise<DraftingRun>;
+  listDraftingRuns(sourceId?: string): Promise<DraftingRun[]>;
+  /** Files one verified control finding as a proposed amendment (source "sourcebook"). A person must still accept it. */
+  fileFinding(runId: string, findingId: string, proposedBy: string): Promise<CharterAmendment>;
 }

@@ -297,10 +297,29 @@ export interface CalibrationEntry {
   proposalId?: string;
 }
 
+/**
+ * Where a charter amendment came from: reviewer corrections merged by the Calibration Log, a conformance pattern,
+ * a proving run filed as an impact study, or a verified finding drafted from a Sourcebook document.
+ */
+export type AmendmentSource = "human_correction" | "conformance_pattern" | "impact_study" | "sourcebook";
+
+/** Sourcebook amendments only: the document, drafting run and verified quotation the amendment was filed from. */
+export interface AmendmentProvenance {
+  sourceId: string;
+  sourceTitle: string;
+  sourceSha256: string;
+  draftingRunId: string;
+  findingId: string;
+  quote: string;
+  /** Verified offsets of `quote` in SourceDocument.text. */
+  start: number;
+  end: number;
+}
+
 export interface CharterAmendment {
   id: string;
   createdAt: ISODate;
-  source: "human_correction" | "conformance_pattern";
+  source: AmendmentSource;
   title: string;
   description: string;
   targetNode?: StepId;
@@ -310,6 +329,10 @@ export interface CharterAmendment {
   status: "proposed" | "accepted" | "rejected";
   resolvedAt?: ISODate;
   resolvedBy?: string;
+  /** Set on impact_study amendments: the proving run filed with the proposal. */
+  provingRunId?: string;
+  /** Set on sourcebook amendments. */
+  provenance?: AmendmentProvenance;
 }
 
 /* ──────────────────────────── Human-in-the-loop ─────────────────────────── */
@@ -595,4 +618,374 @@ export interface DashboardMetrics {
   openSlaClocks: number;
   totalPaidCents: Cents;
   ledgerOk: boolean;
+}
+
+/* ───────────── Process insights: derived read models, never authoritative ───────────── */
+
+/** Must stay equal to THRESHOLD_KEYS in src/agents/assayer/charter.ts (asserted in tests/insights/proving-run.test.ts). */
+export type RoutingThresholdKey = "routing.autoApproveLimitCents" | "routing.minGradeScore" | "routing.maxFraudScore";
+
+/** Structurally identical to AppConfig["routing"]. */
+export interface RoutingPolicy {
+  mode: "always_human" | "risk_based";
+  autoApproveLimitCents: Cents;
+  minGradeScore: number;
+  maxFraudScore: number;
+}
+
+/** A rate as counts. UI prints "hits of n"; a percentage only when n >= MIN_RATE_N (src/insights/format.ts). */
+export interface Share {
+  hits: number;
+  n: number;
+}
+
+export interface DurationStat {
+  n: number;
+  medianMs: number;
+  p90Ms: number;
+  maxMs: number;
+}
+
+/* Proving Cohort */
+
+export interface CohortOptions {
+  seed?: number;
+  waves?: 1 | 2;
+  /** First N builders per wave (tests). */
+  sample?: number;
+}
+
+export interface CohortStatus {
+  loaded: boolean;
+  /** e.g. "proving-cohort/1" */
+  generator?: string;
+  seed?: number;
+  waves?: number;
+  claims?: number;
+  /** Simulated clock range. */
+  dayZero?: ISODate;
+  endsAt?: ISODate;
+  charterVersions?: string[];
+  /** Human-readable list shown in the banner. */
+  plantedEffects?: string[];
+  /** Duplicate / split indicators caused by shared synthetic policies. */
+  crossClaimSignals?: number;
+  /** Routing forced during seeding. */
+  routing?: RoutingPolicy;
+  notes?: string[];
+}
+
+export interface CohortResult {
+  status: CohortStatus;
+  claims: number;
+  reviews: number;
+  sweeps: number;
+  payoutReversals: number;
+  ledgerOk: boolean;
+  elapsedMs: number;
+}
+
+/* Trace Register */
+
+export type TraceLifecycle = "start" | "complete" | "suspend" | "skip" | "fail" | "reopen" | "info_request";
+
+export interface TraceEvent {
+  caseId: string;
+  /** Ledger sequence: the only ordering key (timestamps tie on a frozen clock). */
+  seq: number;
+  at: ISODate;
+  activity: StepId;
+  lifecycle: TraceLifecycle;
+  resource: string;
+  resourceType: ActorRef["type"];
+  mode?: ExecutionMode;
+  attempt?: number;
+  durationMs?: number;
+}
+
+export interface CaseAttributes {
+  channel: FnolSubmission["channel"];
+  /** "unknown" when absent. */
+  lossType: string;
+  lineOfBusiness: string;
+  jurisdiction: string;
+  routing: "straight_through" | "human_review" | "not_graded";
+  outcome: "approved" | "denied" | "open";
+  /** 0 | <=0.25 | <=0.5 | >0.5 */
+  fraudBand: "none" | "low" | "elevated" | "high" | "unknown";
+  payoutBand: "none" | "under_1k" | "1k_to_5k" | "over_5k";
+  /** submission.scenario starts with "cohort:". */
+  synthetic: boolean;
+}
+
+export interface TraceCase {
+  caseId: string;
+  charterVersion: string;
+  closed: boolean;
+  ledgerBacked: boolean;
+  attributes: CaseAttributes;
+}
+
+export interface EventLog {
+  cases: TraceCase[];
+  events: TraceEvent[];
+  degradedCaseIds: string[];
+}
+
+/* Worked Paths */
+
+export interface PathVariant {
+  /** Tokens joined with ">". */
+  key: string;
+  /** StepId, "human_review:auto", "human_review:human", suffix "+info", suffix "~" for skipped. */
+  tokens: string[];
+  cases: number;
+  caseIds: string[];
+  closedCases: number;
+  medianCycleMs: number | null;
+  outcomes: { approved: number; denied: number; open: number };
+  reworkCases: number;
+  /** Every directly-follows pair is a charter edge. */
+  declared: boolean;
+}
+
+export interface FlowEdge {
+  from: StepId;
+  to: StepId;
+  count: number;
+  declared: boolean;
+}
+
+export interface PathsReport {
+  caseCount: number;
+  closedCaseCount: number;
+  variants: PathVariant[];
+  edges: FlowEdge[];
+  untraversed: { from: StepId; to: StepId }[];
+}
+
+/* Dwell and Rework */
+
+export interface StepDwell {
+  step: StepId;
+  agent: AgentId | "human";
+  executions: number;
+  /** null = not measured (frozen clock). */
+  processing: DurationStat | null;
+  waitBefore: DurationStat | null;
+  expectedMins: number;
+  selfLoops: number;
+  loops: number;
+  reworkCases: number;
+}
+
+export interface DwellReport {
+  clock: "measured" | "frozen";
+  steps: StepDwell[];
+  gate: { decided: number; open: number; dwell: DurationStat | null; infoLoops: number };
+  rework: Share;
+  bottleneck: { step: StepId; basis: string } | null;
+}
+
+export type DriverTarget = "any_deviation" | "sent_to_human" | "reviewer_override" | "sla_breach" | "rework";
+
+export interface DriverRow {
+  attribute: keyof CaseAttributes;
+  value: string;
+  inGroup: Share;
+  rest: Share;
+  differencePts: number;
+  support: "anecdotal" | "indicative";
+}
+
+/* Proving Run */
+
+export type ProvingScenario = { kind: "amendment"; amendmentId: string } | { kind: "what_if"; key: RoutingThresholdKey; to: number };
+
+export interface ProvingFlip {
+  claimId: string;
+  charterVersion: string;
+  addedReasons: string[];
+  payoutCents: Cents;
+  fraudScore: number;
+  gradeScore: number;
+}
+
+export interface ProvingRun {
+  /** "PRV-<nnn>" */
+  id: string;
+  at: ISODate;
+  requestedBy: string;
+  scenario: ProvingScenario;
+  /** Active version the run was computed against. */
+  charterVersion: string;
+  /** Parsed CharterChange. */
+  change: Record<string, unknown>;
+  measurable: boolean;
+  notMeasurableReason?: string;
+  population: { claims: number; replayed: number; notReplayable: number; baselineMismatch: number };
+  straightThrough: { before: Share; after: Share };
+  flippedCount: number;
+  /** Capped at 50. */
+  flipped: ProvingFlip[];
+  /** Amendment scenarios only: would the change have re-routed the claims that motivated it? */
+  evidence?: { claims: number; flipped: number; alreadyGated: number };
+  /** Synthetic claims among those replayed. */
+  synthetic: Share;
+  notes: string[];
+}
+
+/* Charter Redline and Version Cohorts */
+
+export interface CharterVersionRef {
+  version: string;
+  publishedAt: ISODate;
+  active: boolean;
+  change?: string;
+  proposalId?: string;
+}
+
+export interface CharterDelta {
+  kind: "control_added" | "control_changed" | "control_removed" | "threshold_changed" | "edge_added" | "edge_removed" | "node_changed";
+  node?: StepId;
+  controlId?: string;
+  thresholdKey?: RoutingThresholdKey;
+  before?: string;
+  after?: string;
+  attributedTo?: { version: string; proposalId?: string; resolvedBy?: string };
+}
+
+export interface CharterRedline {
+  from: string;
+  to: string;
+  deltas: CharterDelta[];
+  unattributed: CharterDelta[];
+}
+
+export interface VersionCohort {
+  version: string;
+  gradedClaims: number;
+  straightThrough: Share;
+  agreement: Share;
+  gateDwell: DurationStat | null;
+  deviationsPerClaim: number | null;
+  topPath: Share;
+}
+
+export interface VersionComparison {
+  from: VersionCohort;
+  to: VersionCohort;
+  verdict: "insufficient_data" | "compared";
+  minCohort: number;
+  /** Total variation distance, 0..1. */
+  variantDistance: number | null;
+  predicted?: { provingRunId: string; flipped: Share };
+  caveats: string[];
+}
+
+/* Charter Dossier, Fineness Check, Hallmarks, Step Warrants */
+
+export type DossierFormat = "md" | "bpmn" | "json";
+
+export interface DossierManifest {
+  charterVersion: string;
+  canonicalSha256: string;
+  stamp: "draft" | "final";
+  files: { format: DossierFormat; sha256: string; bytes: number }[];
+}
+
+export type ControlEnforcement = "replayed" | "declared_only";
+
+export interface Hallmark {
+  controlId: string;
+  node: StepId;
+  origin: "baseline" | "amendment";
+  amendmentId?: string;
+  /** The originating amendment's source, when origin is "amendment". */
+  amendmentSource?: AmendmentSource;
+  /** Sourcebook document the control was drafted from (amendmentSource "sourcebook"). */
+  sourceId?: string;
+  /** "unknown" when a snapshot is missing. */
+  sinceVersion: string;
+  /** resolvedBy; null = unattested (seeded baseline). */
+  verifier: string | null;
+  authority?: { ref: string; sourceUrl?: string; verification?: string };
+  evidenceClaims: number;
+  enforcement: ControlEnforcement;
+}
+
+export type StepWarrant = "rule_automated" | "agent" | "agent_under_gate" | "human";
+
+export interface FinenessCheck {
+  id: string;
+  group: "structure" | "controls" | "provenance" | "integrity";
+  status: "pass" | "warn" | "fail";
+  subjects: string[];
+  detail: string;
+}
+
+export interface FinenessReport {
+  charterVersion: string;
+  checks: FinenessCheck[];
+  failed: number;
+  warned: number;
+  stamp: "draft" | "final";
+}
+
+/* Sourcebook */
+
+export type SourceKind = "procedure" | "interview_notes" | "policy_memo" | "regulation_excerpt";
+
+export interface SourceDocument {
+  /** "SRC-<nnn>" */
+  id: string;
+  title: string;
+  kind: SourceKind;
+  text: string;
+  chars: number;
+  sha256: string;
+  addedBy: string;
+  addedAt: ISODate;
+  synthetic: boolean;
+}
+
+export type FindingKind = "control" | "exception_path" | "open_question";
+export type FindingStatus = "new" | "already_covered" | "filed";
+
+export interface SourceFinding {
+  /** "F-<n>" within the run. */
+  id: string;
+  kind: FindingKind;
+  step: StepId | null;
+  statement: string;
+  quote: string;
+  /** Verified offsets into SourceDocument.text. */
+  start: number;
+  end: number;
+  controlKind?: CharterControl["kind"];
+  /** Only from the regulatory registry, never from the model. */
+  regulatoryRef?: string;
+  status: FindingStatus;
+  /** Control id when already_covered. */
+  coveredBy?: string;
+  /** When filed. */
+  amendmentId?: string;
+}
+
+export type DraftRejection = "quote_not_found" | "ungrounded_number" | "unsafe_text" | "duplicate_in_run" | "over_limit" | "invalid_step";
+
+export interface DraftingRun {
+  /** "DRF-<nnn>" */
+  id: string;
+  sourceId: string;
+  sourceSha256: string;
+  at: ISODate;
+  requestedBy: string;
+  mode: "llm" | "simulated";
+  fallbackReason?: string;
+  charterVersion: string;
+  findings: SourceFinding[];
+  rejected: { reason: DraftRejection; count: number }[];
+  injectionSuspected: boolean;
+  notes: string[];
 }

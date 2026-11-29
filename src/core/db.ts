@@ -19,12 +19,33 @@ export type CollectionName =
   | "calibrations"
   | "amendments"
   | "charters"
+  | "proving_runs"
+  | "sources"
+  | "drafting_runs"
   | "sf_records"
   | "stripe_objects"
   | "outbox"
   | "deployments"
   | "ops_reports"
   | "meta";
+
+/** Every collection (one backing file each). A Record so a new CollectionName cannot be left out of reset(). */
+const COLLECTIONS: Record<CollectionName, true> = {
+  claims: true,
+  audit: true,
+  calibrations: true,
+  amendments: true,
+  charters: true,
+  proving_runs: true,
+  sources: true,
+  drafting_runs: true,
+  sf_records: true,
+  stripe_objects: true,
+  outbox: true,
+  deployments: true,
+  ops_reports: true,
+  meta: true,
+};
 
 export interface Doc {
   id: string;
@@ -163,7 +184,7 @@ class FileDatabase implements Database {
   async reset(): Promise<void> {
     for (const c of this.collections.values()) await c.clear();
     if (this.persist && existsSync(this.dataDir)) {
-      for (const n of ["claims", "audit", "calibrations", "amendments", "charters", "sf_records", "stripe_objects", "outbox", "deployments", "ops_reports", "meta"]) {
+      for (const n of Object.keys(COLLECTIONS)) {
         rmSync(join(this.dataDir, `${n}.json`), { force: true });
       }
     }

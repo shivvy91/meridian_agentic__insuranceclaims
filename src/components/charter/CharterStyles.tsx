@@ -8,14 +8,14 @@ export function CharterStyles() {
   return (
     <>
       <ClaimStyles />
-      <style href="meridian-map-ui" precedence="default">
-        {MAP_UI_CSS}
+      <style href="meridian-charter-ui" precedence="default">
+        {CHARTER_UI_CSS}
       </style>
     </>
   );
 }
 
-const MAP_UI_CSS = `
+const CHARTER_UI_CSS = `
 .node-card { border-top: 3px solid var(--lane-color, var(--border-strong)); }
 .node-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.78rem; color: var(--text-muted); }
 .node-desc { margin: 0; font-size: 0.86rem; line-height: 1.5; }

@@ -20,6 +20,9 @@ vi.mock("@/agents/assayer", async () => {
   const f = await import("./fakes");
   return {
     getActiveCharter: async () => f.stubCharter(),
+    // The runtime's insight delegations also read these two from the barrel (the stub charter governs no thresholds).
+    getCharterVersion: async (_db: Database, version: string) => (version === f.stubCharter().version ? f.stubCharter() : undefined),
+    effectiveRouting: <R>(routing: R) => routing,
     recordHumanDecision: f.fakeRecordHumanDecision,
     resolveAmendment: async (db: Database, ledger: AuditLedger, id: string, status: "accepted" | "rejected", reviewer: string, now: Date) => {
       const col = db.collection<CharterAmendment>("amendments");
@@ -503,6 +506,16 @@ describe("governance, CRM, ops, platform", () => {
     await expect(meridian.resolveAmendment("prop_1", "rejected", "lee")).rejects.toBeInstanceOf(ConflictError);
     expect((await meridian.listAmendments()).map((p) => p.status)).toEqual(["accepted"]);
     expect((await meridian.getCharter()).id).toBe("charter-test");
+  });
+
+  it("answers the insight read delegations against the mocked assayer", async () => {
+    const { meridian } = service();
+    const inForce = await meridian.routingInForce();
+    expect(inForce.charterVersion).toBe("1.0.0");
+    expect(inForce.effective).toEqual(inForce.operator);
+    expect((await meridian.getCharterVersion("1.0.0"))?.id).toBe("charter-test");
+    expect(await meridian.getCharterVersion("9.9.9")).toBeUndefined();
+    expect(await meridian.cohortStatus()).toMatchObject({ loaded: false });
   });
 
   it("resolves every linked FSC record through CrmClient.findOne", async () => {

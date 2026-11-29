@@ -4,7 +4,7 @@
  * governance lead; resolved ones show who decided and when.
  */
 import Link from "next/link";
-import type { CharterAmendment, ProcessCharter } from "@/core/types";
+import type { AmendmentSource, CharterAmendment, ProcessCharter } from "@/core/types";
 import { ActionButton } from "@/components/ActionButton";
 import { Badge, type BadgeTone, Card, EmptyState, JsonDetails } from "@/components/ui";
 import { formatDateTime, titleCase } from "@/lib/format";
@@ -15,6 +15,14 @@ import { CharterStyles } from "./CharterStyles";
 export const GOVERNANCE_REVIEWER = "governance.lead";
 
 const STATUS_TONE: Record<CharterAmendment["status"], BadgeTone> = { proposed: "warning", accepted: "success", rejected: "neutral" };
+
+/** Where an amendment came from. A Record so a new AmendmentSource cannot be shown under another origin's label. */
+const SOURCE_LABEL: Record<AmendmentSource, string> = {
+  human_correction: "From human corrections",
+  conformance_pattern: "From conformance pattern",
+  impact_study: "From impact study",
+  sourcebook: "From Sourcebook",
+};
 
 function ProposalCard({ proposal, charter }: { proposal: CharterAmendment; charter: ProcessCharter }) {
   const endpoint = `/api/charter/amendments/${encodeURIComponent(proposal.id)}`;
@@ -28,7 +36,7 @@ function ProposalCard({ proposal, charter }: { proposal: CharterAmendment; chart
       subtitle={
         <span className="row row-tight">
           <Badge tone={STATUS_TONE[proposal.status]}>{titleCase(proposal.status)}</Badge>
-          <Badge tone="info">{proposal.source === "human_correction" ? "From human corrections" : "From conformance pattern"}</Badge>
+          <Badge tone="info">{SOURCE_LABEL[proposal.source] ?? "Origin not recorded"}</Badge>
           <span>Raised {formatDateTime(proposal.createdAt)}</span>
           {target && proposal.targetNode && (
             <span>

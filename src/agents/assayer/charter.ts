@@ -72,7 +72,7 @@ export const DEFAULT_ROUTING: AppConfig["routing"] = { mode: "risk_based", autoA
 
 /* ───────────────────────────── The default charter ───────────────────────────── */
 
-const MAP_EPOCH = "2026-09-01T00:00:00.000Z";
+const CHARTER_EPOCH = "2026-09-01T00:00:00.000Z";
 
 const control = (id: string, kind: CharterControl["kind"], description: string, regulatoryRef?: string): CharterControl =>
   regulatoryRef ? { id, kind, description, regulatoryRef } : { id, kind, description };
@@ -228,18 +228,18 @@ export const DEFAULT_PROCESS_CHARTER: ProcessCharter = {
     linear("payment", "crm_settle"),
     linear("crm_settle", "compliance_close"),
   ],
-  updatedAt: MAP_EPOCH,
+  updatedAt: CHARTER_EPOCH,
   changelog: [
     {
       version: "1.0.0",
-      at: MAP_EPOCH,
+      at: CHARTER_EPOCH,
       change: "Initial governed Process Charter: 10 steps, NAIC MDL-902 timeliness/evidence controls, four-eyes on high-value payouts, payment segregated after decision.",
     },
   ],
 };
 
 /** Charter nodes in declared order — the token-replay reference sequence. */
-export function mapStepOrder(charter: ProcessCharter): StepId[] {
+export function charterStepOrder(charter: ProcessCharter): StepId[] {
   return charter.nodes.map((n) => n.id);
 }
 
@@ -256,16 +256,16 @@ export function controlHost(charter: ProcessCharter, controlId: string): StepId 
 
 export const THRESHOLD_KEYS = ["routing.autoApproveLimitCents", "routing.minGradeScore", "routing.maxFraudScore"] as const;
 export type ThresholdKey = (typeof THRESHOLD_KEYS)[number];
-export type MapThresholds = Partial<Record<ThresholdKey, number>>;
+export type CharterThresholds = Partial<Record<ThresholdKey, number>>;
 
 /** A persisted charter may carry governed thresholds (accepted `adjust_threshold` proposals). */
-export type GovernedCharter = ProcessCharter & { thresholds?: MapThresholds };
+export type GovernedCharter = ProcessCharter & { thresholds?: CharterThresholds };
 
 /** Governed thresholds on a charter (validated; anything malformed is ignored). */
-export function mapThresholds(charter: ProcessCharter): MapThresholds {
+export function charterThresholds(charter: ProcessCharter): CharterThresholds {
   const raw: unknown = (charter as { thresholds?: unknown }).thresholds;
   if (!raw || typeof raw !== "object") return {};
-  const out: MapThresholds = {};
+  const out: CharterThresholds = {};
   for (const key of THRESHOLD_KEYS) {
     const v: unknown = (raw as Record<string, unknown>)[key];
     if (typeof v === "number" && Number.isFinite(v)) out[key] = v;
@@ -275,7 +275,7 @@ export function mapThresholds(charter: ProcessCharter): MapThresholds {
 
 /** Routing thresholds in force: the stricter of the operator config and the governed charter. */
 export function effectiveRouting(routing: AppConfig["routing"], charter: ProcessCharter): AppConfig["routing"] {
-  const t = mapThresholds(charter);
+  const t = charterThresholds(charter);
   return {
     mode: routing.mode,
     autoApproveLimitCents: Math.min(routing.autoApproveLimitCents, t["routing.autoApproveLimitCents"] ?? Number.POSITIVE_INFINITY),
@@ -380,7 +380,7 @@ export function applyCharterChange(charter: ProcessCharter, change: CharterChang
     if (!validThreshold(change.key, change.to)) {
       throw new ValidationError(`Threshold ${change.key} cannot be set to ${change.to}`, [{ path: "change.to", message: "out of range" }]);
     }
-    next.thresholds = { ...mapThresholds(charter), [change.key]: change.to };
+    next.thresholds = { ...charterThresholds(charter), [change.key]: change.to };
     const spec = THRESHOLD_CONTROLS[change.key];
     const grade = next.nodes.find((n) => n.id === "grade");
     if (grade) {
@@ -406,7 +406,7 @@ function upsertControl(node: CharterNode, c: CharterControl): void {
 
 /* ───────────────────────────── Persistence ───────────────────────────── */
 
-interface StoredMap {
+interface StoredCharter {
   id: string;
   charter: GovernedCharter;
 }
@@ -414,7 +414,7 @@ interface StoredMap {
 const ACTIVE_ID = "active";
 const versionDocId = (version: string) => `version:${version}`;
 
-const storedMapSchema = z.object({
+const storedCharterSchema = z.object({
   charter: z.object({
     id: z.string(),
     version: z.string().min(1),
@@ -425,25 +425,25 @@ const storedMapSchema = z.object({
   }),
 });
 
-const mapsOf = (db: Database) => db.collection<StoredMap>("charters");
+const chartersOf = (db: Database) => db.collection<StoredCharter>("charters");
 
 async function publish(db: Database, charter: GovernedCharter): Promise<GovernedCharter> {
-  await mapsOf(db).upsert({ id: versionDocId(charter.version), charter });
-  await mapsOf(db).upsert({ id: ACTIVE_ID, charter });
+  await chartersOf(db).upsert({ id: versionDocId(charter.version), charter });
+  await chartersOf(db).upsert({ id: ACTIVE_ID, charter });
   return charter;
 }
 
 /** The active Process Charter, seeding the default on first use (or replacing an unreadable document). */
 export async function getActiveCharter(db: Database): Promise<ProcessCharter> {
-  const stored = await mapsOf(db).get(ACTIVE_ID);
-  if (stored && storedMapSchema.safeParse(stored).success) return stored.charter;
+  const stored = await chartersOf(db).get(ACTIVE_ID);
+  if (stored && storedCharterSchema.safeParse(stored).success) return stored.charter;
   return publish(db, structuredClone(DEFAULT_PROCESS_CHARTER));
 }
 
 /** A previously published version (for reconstructing how an older claim was graded). */
 export async function getCharterVersion(db: Database, version: string): Promise<ProcessCharter | undefined> {
-  const stored = await mapsOf(db).get(versionDocId(version));
-  return stored && storedMapSchema.safeParse(stored).success ? stored.charter : undefined;
+  const stored = await chartersOf(db).get(versionDocId(version));
+  return stored && storedCharterSchema.safeParse(stored).success ? stored.charter : undefined;
 }
 
 /* ───────────────────────────── Governance lock ───────────────────────────── */

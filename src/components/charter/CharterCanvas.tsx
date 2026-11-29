@@ -11,7 +11,7 @@ import type { CharterOverlay } from "@/agents/assayer";
 import type { ConformanceDeviation, ExecutionMode, ProcessCharter, StepId, StepStatus } from "@/core/types";
 import { laneClass } from "@/lib/claims-view";
 import { titleCase } from "@/lib/format";
-import { computeMapLayout, GEOMETRY, type NodeBox, wrapText } from "./layout";
+import { computeCharterLayout, GEOMETRY, type NodeBox, wrapText } from "./layout";
 
 type OverlayStatus = StepStatus | "not_reached";
 type NodeVisual = "completed" | "active" | "failed" | "skipped" | "idle";
@@ -96,7 +96,7 @@ function describeNode(v: NodeView): string {
   return parts.join(", ");
 }
 
-function describeMap(charter: ProcessCharter, views: NodeView[], laneCount: number, overlay: CharterOverlay | undefined): string {
+function describeCharter(charter: ProcessCharter, views: NodeView[], laneCount: number, overlay: CharterOverlay | undefined): string {
   const label = (id: StepId) => charter.nodes.find((n) => n.id === id)?.label ?? id;
   const steps = views.map((v, i) => `${i + 1}. ${describeNode(v)}`).join(". ");
   const guards = charter.edges
@@ -115,7 +115,7 @@ function describeMap(charter: ProcessCharter, views: NodeView[], laneCount: numb
 }
 
 export function CharterCanvas({ charter, overlay, order, agentNames, idPrefix = "charter", title, showLegend = true }: CharterCanvasProps) {
-  const layout = computeMapLayout(charter, order ?? charter.nodes.map((n) => n.id));
+  const layout = computeCharterLayout(charter, order ?? charter.nodes.map((n) => n.id));
   const overlayNodes = new Map((overlay?.nodes ?? []).map((n) => [n.id, n]));
   const traversed = new Set((overlay?.edges ?? []).filter((e) => e.traversed).map((e) => edgeKey(e.from, e.to)));
 
@@ -141,8 +141,8 @@ export function CharterCanvas({ charter, overlay, order, agentNames, idPrefix = 
 
   return (
     <figure className="mc-figure">
-      <style href="meridian-map-canvas" precedence="default">
-        {MAP_CANVAS_CSS}
+      <style href="meridian-charter-canvas" precedence="default">
+        {CHARTER_CANVAS_CSS}
       </style>
       <div className="mc-scroll">
         <svg
@@ -153,7 +153,7 @@ export function CharterCanvas({ charter, overlay, order, agentNames, idPrefix = 
           preserveAspectRatio="xMinYMin meet"
         >
           <title id={titleId}>{title ?? `${charter.name} (v${charter.version})`}</title>
-          <desc id={descId}>{describeMap(charter, views, layout.lanes.length, overlay)}</desc>
+          <desc id={descId}>{describeCharter(charter, views, layout.lanes.length, overlay)}</desc>
           <defs>
             <marker id={arrowId} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
               <path d="M0,0 L10,5 L0,10 z" className="mc-arrow" />
@@ -228,7 +228,7 @@ export function CharterCanvas({ charter, overlay, order, agentNames, idPrefix = 
           </g>
         </svg>
       </div>
-      {showLegend && <MapLegend withOverlay={overlay !== undefined} />}
+      {showLegend && <CharterLegend withOverlay={overlay !== undefined} />}
     </figure>
   );
 }
@@ -317,7 +317,7 @@ function LegendSwatch({ kind }: { kind: LegendKind }) {
   );
 }
 
-function MapLegend({ withOverlay }: { withOverlay: boolean }) {
+function CharterLegend({ withOverlay }: { withOverlay: boolean }) {
   const items: { kind: LegendKind; label: string }[] = withOverlay
     ? [
         { kind: "completed", label: "Completed" },
@@ -350,7 +350,7 @@ function MapLegend({ withOverlay }: { withOverlay: boolean }) {
   );
 }
 
-const MAP_CANVAS_CSS = `
+const CHARTER_CANVAS_CSS = `
 .mc-figure { margin: 0; display: grid; gap: 10px; min-width: 0; }
 .mc-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: var(--radius, 10px); background: var(--panel); }
 .mc-svg { display: block; width: 100%; min-width: 1000px; height: auto; font-family: var(--font-sans, system-ui, sans-serif); }

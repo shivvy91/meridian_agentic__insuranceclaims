@@ -14,7 +14,7 @@
 import { isExtended, MDL_902 } from "@/core/regulatory";
 import type { ClaimRecord, CommunicationRecord, ConformanceDeviation, ProcessCharter, SlaClock, SlaClockKey, StepId, StepState } from "@/core/types";
 import { calendarDaysLate, formatCents, isoDay, plural } from "./format";
-import { CONTROL_IDS, DEFAULT_ROUTING, controlHost, findNode, mapStepOrder } from "./charter";
+import { CONTROL_IDS, DEFAULT_ROUTING, charterStepOrder, controlHost, findNode } from "./charter";
 
 export interface ConformanceOptions {
   /** Straight-through ceiling for the four-eyes control (defaults to the §3.3 default, $5,000). */
@@ -41,7 +41,7 @@ function stepName(charter: ProcessCharter, step: StepId): string {
 
 /** Steps of the charter strictly before `upTo` (all steps when `upTo` is undefined or not on the charter). */
 export function stepsBefore(charter: ProcessCharter, upTo?: StepId): StepId[] {
-  const order = mapStepOrder(charter);
+  const order = charterStepOrder(charter);
   const at = upTo ? order.indexOf(upTo) : -1;
   return at === -1 ? order : order.slice(0, at);
 }
@@ -54,7 +54,7 @@ function firstFiring(claim: ClaimRecord, step: StepId, statuses: ReadonlySet<str
 /* ───────────────────────────── Trace replay ───────────────────────────── */
 
 function replayTrace(claim: ClaimRecord, charter: ProcessCharter): ConformanceDeviation[] {
-  const order = mapStepOrder(charter);
+  const order = charterStepOrder(charter);
   const index = new Map(order.map((s, i) => [s, i] as const));
   const out: ConformanceDeviation[] = [];
   const fired = new Set<StepId>();
@@ -117,7 +117,7 @@ function replayTrace(claim: ClaimRecord, charter: ProcessCharter): ConformanceDe
 }
 
 function missingSteps(claim: ClaimRecord, charter: ProcessCharter, upTo?: StepId): ConformanceDeviation[] {
-  const boundary = upTo && mapStepOrder(charter).includes(upTo) ? upTo : undefined;
+  const boundary = upTo && charterStepOrder(charter).includes(upTo) ? upTo : undefined;
   return stepsBefore(charter, boundary)
     .filter((step) => !isDone(claim, step))
     .map((step) => ({

@@ -7,7 +7,7 @@
 import type { ClaimRecord, ConformanceDeviation, ExecutionMode, ProcessCharter, StepId, StepStatus } from "@/core/types";
 import { checkConformance, stepState } from "./conformance";
 import { MINUTE_MS, round2 } from "./format";
-import { mapStepOrder } from "./charter";
+import { charterStepOrder } from "./charter";
 
 export interface CharterOverlay {
   nodes: { id: StepId; status: StepStatus | "not_reached"; deviations: ConformanceDeviation[]; mode?: ExecutionMode }[];
@@ -16,7 +16,7 @@ export interface CharterOverlay {
 
 /** First charter step the run has not finished (completed/skipped); undefined once every step is done. */
 export function runPosition(claim: ClaimRecord, charter: ProcessCharter): StepId | undefined {
-  return mapStepOrder(charter).find((step) => {
+  return charterStepOrder(charter).find((step) => {
     const status = stepState(claim, step)?.status;
     return status !== "completed" && status !== "skipped";
   });
@@ -74,7 +74,7 @@ export function aggregateConformance(
   asOf: Date = new Date(),
 ): { step: StepId; deviations: number; avgDurationMins: number | null; executions: number }[] {
   const perClaim = claims.map((claim) => ({ claim, deviations: claimDeviations(claim, charter, asOf) }));
-  return mapStepOrder(charter).map((step) => {
+  return charterStepOrder(charter).map((step) => {
     let deviations = 0;
     let executions = 0;
     let totalMins = 0;

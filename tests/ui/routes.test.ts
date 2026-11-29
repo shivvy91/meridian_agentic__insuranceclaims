@@ -25,6 +25,23 @@ const service = {
   slaSweep: vi.fn(),
   seedDemo: vi.fn(),
   reset: vi.fn(),
+  /* Process insights (route tests for these live under tests/insights with their own mock) */
+  listCharterVersions: vi.fn(),
+  getCharterVersion: vi.fn(),
+  routingInForce: vi.fn(),
+  cohortStatus: vi.fn(),
+  seedCohort: vi.fn(),
+  runProvingRun: vi.fn(),
+  listProvingRuns: vi.fn(),
+  proposeThresholdAmendment: vi.fn(),
+  recordDossierPublished: vi.fn(),
+  /* Sourcebook */
+  listSources: vi.fn(),
+  addSource: vi.fn(),
+  loadSampleSources: vi.fn(),
+  draftFromSource: vi.fn(),
+  listDraftingRuns: vi.fn(),
+  fileFinding: vi.fn(),
 };
 
 vi.mock("@/core/runtime", () => ({ getMeridian: () => service }));
@@ -43,6 +60,13 @@ const read = async (res: Response) => (await res.json()) as Record<string, unkno
 
 beforeEach(() => {
   for (const fn of Object.values(service)) fn.mockReset();
+  // Read-style insight methods answer "nothing stored", as on an empty store, so an existing route that starts
+  // reading them does not break the tests in this file.
+  service.cohortStatus.mockResolvedValue({ loaded: false });
+  service.listProvingRuns.mockResolvedValue([]);
+  service.listCharterVersions.mockResolvedValue([]);
+  service.listSources.mockResolvedValue([]);
+  service.listDraftingRuns.mockResolvedValue([]);
   delete process.env.MERIDIAN_ADMIN_TOKEN;
 });
 afterEach(() => {

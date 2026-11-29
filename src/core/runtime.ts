@@ -6,14 +6,22 @@
  *  - createMeridian(opts): a fresh instance (tests, scripts) with an isolated data dir by default,
  *    config overrides deep-merged over loadConfig(), and an injectable clock used everywhere.
  *  - Exactly one AuditLedger per Database: two hash-chain writers on one store would race on seq/prevHash.
+ *  - Process insights (src/insights) are one-line delegations: the runtime hands each module an InsightDeps and
+ *    holds no insight logic. Those modules must never import this file.
  */
 // Import the registry before anything else from the agent graph so it is the root of that import cycle.
 import { AGENT_ROSTER } from "@/agents/registry";
-import { getActiveCharter, resolveAmendment } from "@/agents/assayer";
+import { effectiveRouting, getActiveCharter, getCharterVersion, resolveAmendment } from "@/agents/assayer";
 import { WrittenDeliveryPendingError, isClaimFileNotation, sendCommunication } from "@/agents/comms";
 import { PAYOUT_REVERSED_AFTER_CLOSE, PAY_AFTER_DECISION_CONTROL, completePostedPayout, isAllowedPayoutTransition, recordPayoutFailure } from "@/agents/payment";
 import { listDeployments, runOpsCheck, triggerDeployment, type OpsDeps } from "@/agents/ops";
 import { DEMO_SCENARIOS } from "@/data/scenarios";
+import { readCohortStatus, seedCohort } from "@/insights/cohort";
+import type { InsightDeps } from "@/insights/deps";
+import { recordDossierPublished } from "@/insights/dossier/publish";
+import { citeProvingRun, listProvingRuns, proposeThresholdAmendment, runProvingRun } from "@/insights/proving-actions";
+import { addSource, draftFromSource, fileFinding, listDraftingRuns, listSources, loadSampleSources } from "@/insights/sourcebook";
+import { listCharterVersions } from "@/insights/versions";
 import { createIntegrations } from "@/integrations";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,23 +44,35 @@ import type {
   ActorRef,
   AuditEvent,
   ClaimRecord,
+  CohortOptions,
+  CohortResult,
+  CohortStatus,
   CommunicationRecord,
   CrmLinks,
   DashboardMetrics,
   CalibrationEntry,
   DeploymentRecord,
+  DossierManifest,
+  DraftingRun,
   ExecutionMode,
   FnolSubmission,
   HumanReviewInput,
   IntegrationStatus,
   LedgerVerification,
   CharterAmendment,
+  CharterVersionRef,
   ProcessCharter,
+  ProvingRun,
+  ProvingScenario,
   OpsReport,
   PayoutStatus,
   Policy,
+  RoutingPolicy,
+  RoutingThresholdKey,
   SlaClock,
   SlaSweepResult,
+  SourceDocument,
+  SourceKind,
   StepId,
 } from "./types";
 
@@ -124,6 +144,17 @@ export function createMeridian(opts: CreateMeridianOptions = {}): MeridianServic
 export function getMeridian(): MeridianService {
   g.__meridianService ??= createMeridian({ dataDir: loadConfig().dataDir });
   return g.__meridianService;
+}
+
+/**
+ * The InsightDeps of a service built by this module — for tests and scripts that call src/insights functions
+ * directly. Pages and routes use the facade methods instead. Throws for anything that is not a Meridian runtime
+ * (a mocked service has no store to hand out).
+ */
+export function insightDepsOf(service: MeridianService): InsightDeps {
+  const build = (service as { insightDeps?: unknown }).insightDeps;
+  if (typeof build !== "function") throw new Error("insightDepsOf: this service was not created by createMeridian()/getMeridian()");
+  return (build as (this: MeridianService) => InsightDeps).call(service);
 }
 
 /* ───────────────────────────── Pure helpers ───────────────────────────── */
@@ -340,12 +371,17 @@ class MeridianRuntime implements MeridianService {
   private integrations: Integrations;
   private orchestrator: Orchestrator;
 
+  /**
+   * `shared` is set only for a sibling spawned by insightDeps().spawn: it reuses the parent's Database and its one
+   * ledger (never a second hash-chain writer) while building its own LLM client, adapters and orchestrator.
+   */
   constructor(
     private readonly config: AppConfig,
     private readonly now: () => Date,
+    shared?: { db: Database; ledger: AuditLedger },
   ) {
-    this.db = getDatabase(config.dataDir);
-    this.ledger = ledgerFor(this.db);
+    this.db = shared?.db ?? getDatabase(config.dataDir);
+    this.ledger = shared?.ledger ?? ledgerFor(this.db);
     this.llm = createLlmClient(config);
     this.policyRepo = createPolicyRepository();
     this.integrations = createIntegrations(config, this.db);
@@ -477,6 +513,8 @@ class MeridianRuntime implements MeridianService {
     const existing = await this.db.collection<CharterAmendment>("amendments").get(id);
     if (!existing) throw new NotFoundError(`Charter amendment ${id} not found`);
     if (existing.status !== "proposed") throw new ConflictError(`Charter amendment ${id} is already ${existing.status}`);
+    // An acceptance cites the proving run filed for this amendment, if one exists (no-op otherwise).
+    if (status === "accepted") await citeProvingRun(this.insightDeps(), id, who);
     return resolveAmendment(this.db, this.ledger, id, status, who, this.now());
   }
 
@@ -734,5 +772,90 @@ class MeridianRuntime implements MeridianService {
     await this.db.reset();
     this.integrations = createIntegrations(this.config, this.db);
     this.orchestrator = this.buildOrchestrator();
+  }
+
+  /* Process insights — delegations only; the logic lives in src/insights */
+
+  /** Not on the MeridianService facade: reach it through insightDepsOf() (tests, scripts). */
+  insightDeps(): InsightDeps {
+    return {
+      db: this.db,
+      ledger: this.ledger,
+      config: this.config,
+      now: this.now,
+      policies: this.policyRepo,
+      llm: this.llm,
+      // Same Database and ledger objects as this runtime (a patched dataDir is ignored); own clock, config and adapters.
+      spawn: (now, patch) =>
+        new MeridianRuntime({ ...deepMerge(this.config, patch as DeepPartial<AppConfig> | undefined), dataDir: this.config.dataDir }, () => new Date(now().getTime()), {
+          db: this.db,
+          ledger: this.ledger,
+        }),
+    };
+  }
+
+  listCharterVersions(): Promise<CharterVersionRef[]> {
+    return listCharterVersions(this.insightDeps());
+  }
+
+  getCharterVersion(version: string): Promise<ProcessCharter | undefined> {
+    return getCharterVersion(this.db, version);
+  }
+
+  async routingInForce(): Promise<{ operator: RoutingPolicy; effective: RoutingPolicy; charterVersion: string }> {
+    const charter = await getActiveCharter(this.db);
+    return { operator: { ...this.config.routing }, effective: effectiveRouting(this.config.routing, charter), charterVersion: charter.version };
+  }
+
+  cohortStatus(): Promise<CohortStatus> {
+    return readCohortStatus(this.db);
+  }
+
+  seedCohort(opts?: CohortOptions): Promise<CohortResult> {
+    return seedCohort(this.insightDeps(), opts);
+  }
+
+  runProvingRun(scenario: ProvingScenario, requestedBy: string): Promise<ProvingRun> {
+    return runProvingRun(this.insightDeps(), scenario, requestedBy);
+  }
+
+  listProvingRuns(): Promise<ProvingRun[]> {
+    return listProvingRuns(this.insightDeps());
+  }
+
+  proposeThresholdAmendment(input: { key: RoutingThresholdKey; to: number; proposedBy: string; provingRunId?: string }): Promise<CharterAmendment> {
+    return proposeThresholdAmendment(this.insightDeps(), input);
+  }
+
+  recordDossierPublished(manifest: DossierManifest, publishedBy: string): Promise<void> {
+    return recordDossierPublished(this.insightDeps(), manifest, publishedBy);
+  }
+
+  /* Sourcebook */
+
+  listSources(): Promise<SourceDocument[]> {
+    return listSources(this.insightDeps());
+  }
+
+  /** A document added through the facade is never marked synthetic (only the shipped samples are). */
+  addSource(input: { title: string; kind: SourceKind; text: string }, addedBy: string): Promise<SourceDocument> {
+    const { title, kind, text } = input ?? ({} as typeof input);
+    return addSource(this.insightDeps(), { title, kind, text }, addedBy);
+  }
+
+  loadSampleSources(addedBy: string): Promise<SourceDocument[]> {
+    return loadSampleSources(this.insightDeps(), addedBy);
+  }
+
+  draftFromSource(sourceId: string, requestedBy: string): Promise<DraftingRun> {
+    return draftFromSource(this.insightDeps(), sourceId, requestedBy);
+  }
+
+  listDraftingRuns(sourceId?: string): Promise<DraftingRun[]> {
+    return listDraftingRuns(this.insightDeps(), sourceId);
+  }
+
+  fileFinding(runId: string, findingId: string, proposedBy: string): Promise<CharterAmendment> {
+    return fileFinding(this.insightDeps(), runId, findingId, proposedBy);
   }
 }
