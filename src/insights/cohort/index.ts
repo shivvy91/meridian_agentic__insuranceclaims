@@ -1,21 +1,483 @@
 /**
  * Proving Cohort — the seeded synthetic history (WP1).
  *
- * PHASE 0 STUB: signatures are final; WP1 replaces the bodies. `readCohortStatus` already answers (no cohort
- * loaded) because pages and the runtime call it on every request.
+ * `seedCohort` resets the store and plays a deterministic plan (plan.ts) through the REAL pipeline on a simulated
+ * clock: FNOLs arrive day by day, scripted reviewers decide (reviewers.ts), a few authored effects are planted, the
+ * SLA sweep runs daily, and between the two waves one threshold amendment is filed and accepted so two
+ * charter-version cohorts exist. Every analytic view needs more than five demo claims to show anything; this is how
+ * they get them without pretending the result is a finding.
+ *
+ * Isolation: the plan runs on a sibling service spawned on the same Database and ledger with the simulated LLM,
+ * mock integrations and the documented default routing forced through its config patch, so a developer's
+ * environment cannot change the outcome. Seeding is refused while any integration of the calling runtime is live.
+ *
+ * What is reproducible for a seed: the plan, claim ids, statuses, routing decisions and Calibration Log counts.
+ * What is not: event ids, ledger hashes and absolute dates (they follow the policy-book day).
  *
  * Must not import @/core/runtime or evals/lib/runner (import cycle).
  */
+import { performance } from "node:perf_hooks";
+import { z } from "zod";
+import { DEFAULT_ROUTING } from "@/agents/assayer/charter";
 import type { Database } from "@/core/db";
-import type { CohortOptions, CohortResult, CohortStatus } from "@/core/types";
+import { ConflictError, ValidationError, errorMessage } from "@/core/errors";
+import { clockCounting, profileForState } from "@/core/regulatory";
+import type { MeridianService } from "@/core/service";
+import type { ClaimRecord, CohortOptions, CohortResult, CohortStatus, HumanReviewInput } from "@/core/types";
 import type { InsightDeps } from "../deps";
+import { isSyntheticClaim } from "../format";
+import { cohortBuilders, policyBookDay } from "./cases";
+import {
+  COHORT_GENERATOR,
+  DEFAULT_COHORT_SEED,
+  NOTICE_LEAD_DAYS,
+  WAVE_IDS,
+  inLateArrivalWindow,
+  isOutageDay,
+  planCohort,
+  plannedTotals,
+  slotsFor,
+  type CohortPlan,
+  type CohortPlanEntry,
+  type WaveId,
+} from "./plan";
+import { BETTERMENT_FLOOR_CENTS, COHORT_REVIEWERS, REASON_CODES, REQUEST_INFO_RATE, BETTERMENT_RATE, scriptedDecision, scriptedFirstAction } from "./reviewers";
 
-/** The cohort marker (`meta` document "cohort:current"), or `{ loaded: false }` when no synthetic cohort is in the store. */
+const DAY_MS = 86_400_000;
+
+/** Id of the `meta` document that holds the CohortStatus of the cohort in the store. Removed by reset(). */
+export const COHORT_MARKER_ID = "cohort:current";
+/** Notes that record something that went wrong while seeding start with this (scripts/cohort.ts exits 1 on any). */
+export const COHORT_ERROR_PREFIX = "error: ";
+/** The note written when the day-13 amendment could not be filed and accepted. */
+export const AMENDMENT_SKIPPED = "amendment step skipped";
+
+const COHORT_ACTOR = { type: "system" as const, id: "proving-cohort" };
+
+/**
+ * Indicator codes that compare a claim with EARLIER claims on the same policy. Mirrors RELATED_CLAIM_SIGNAL_CODES
+ * in src/agents/verification/rules.ts (not imported, to keep this package out of the agent graph); a test pins
+ * them equal.
+ */
+export const CROSS_CLAIM_SIGNAL_CODES: ReadonlySet<string> = new Set(["DUPLICATE_PAID_CLAIM", "DUPLICATE_OPEN_CLAIM", "REFILED_AFTER_DENIAL", "POSSIBLE_SPLIT_CLAIM"]);
+
+/** Forced on the sibling runtime whatever the environment says. */
+const OFFLINE_PATCH = {
+  llm: { mode: "simulated" },
+  routing: { ...DEFAULT_ROUTING },
+  stripe: { live: false },
+  salesforce: { live: false },
+  email: { live: false },
+  vercel: { live: false },
+} as const;
+
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const money = (cents: number) => usd.format(cents / 100);
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const percent = (rate: number) => `${Math.round(rate * 100)}%`;
+
+/* ───────────────────────────── Reading the marker ───────────────────────────── */
+
+const isoInstant = z.string().refine((s) => !Number.isNaN(Date.parse(s)));
+const markerSchema = z.object({
+  loaded: z.literal(true),
+  generator: z.string().max(64).optional(),
+  seed: z.number().int().min(0).optional(),
+  waves: z.number().int().min(1).max(2).optional(),
+  claims: z.number().int().min(0).optional(),
+  dayZero: isoInstant.optional(),
+  endsAt: isoInstant.optional(),
+  charterVersions: z.array(z.string().max(32)).max(50).optional(),
+  plantedEffects: z.array(z.string().max(2_000)).max(50).optional(),
+  crossClaimSignals: z.number().int().min(0).optional(),
+  routing: z
+    .object({ mode: z.enum(["always_human", "risk_based"]), autoApproveLimitCents: z.number().int().min(0), minGradeScore: z.number(), maxFraudScore: z.number() })
+    .optional(),
+  notes: z.array(z.string().max(2_000)).max(100).optional(),
+});
+
+/**
+ * The cohort marker (`meta` document "cohort:current"), or `{ loaded: false }` when no synthetic cohort is in the
+ * store. A marker that does not have the expected shape is treated as absent rather than trusted.
+ */
 export async function readCohortStatus(db: Database): Promise<CohortStatus> {
-  return { loaded: false };
+  const doc = await db.collection<{ id: string }>("meta").get(COHORT_MARKER_ID);
+  if (!doc) return { loaded: false };
+  const parsed = markerSchema.safeParse(doc);
+  return parsed.success ? parsed.data : { loaded: false };
 }
 
-/** Resets the store, then plays the seeded synthetic history through the real pipeline (mock integrations only). */
+/** The seeding problems recorded on a cohort (empty when it seeded cleanly). */
+export function cohortErrors(status: Pick<CohortStatus, "notes">): string[] {
+  return (status.notes ?? []).filter((n) => n.startsWith(COHORT_ERROR_PREFIX)).map((n) => n.slice(COHORT_ERROR_PREFIX.length));
+}
+
+/* ───────────────────────────── Options and guards ───────────────────────────── */
+
+export interface ResolvedCohortOptions {
+  seed: number;
+  waves: 1 | 2;
+  sample?: number;
+}
+
+/** Applies the defaults (seed 7, two waves, every builder) and rejects anything else with a ValidationError. */
+export function resolveCohortOptions(opts: CohortOptions | undefined): ResolvedCohortOptions {
+  const o = opts ?? {};
+  const issues: { path: string; message: string }[] = [];
+  const seed = o.seed ?? DEFAULT_COHORT_SEED;
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffff_ffff) issues.push({ path: "seed", message: "must be an integer between 0 and 4294967295" });
+  const waves = o.waves ?? 2;
+  if (waves !== 1 && waves !== 2) issues.push({ path: "waves", message: "must be 1 or 2" });
+  const max = cohortBuilders().length;
+  if (o.sample !== undefined && (!Number.isInteger(o.sample) || o.sample < 1 || o.sample > max)) issues.push({ path: "sample", message: `must be an integer between 1 and ${max}` });
+  if (issues.length > 0) throw new ValidationError(`Invalid cohort options: ${issues.map((i) => `${i.path} ${i.message}`).join("; ")}`, issues);
+  return { seed, waves, ...(o.sample !== undefined ? { sample: o.sample } : {}) };
+}
+
+/** The integrations of this runtime that are live (empty when the cohort may run). */
+export function liveIntegrations(config: InsightDeps["config"]): string[] {
+  return (["stripe", "salesforce", "email", "vercel"] as const).filter((name) => config[name].live);
+}
+
+function assertSeedable(deps: InsightDeps): void {
+  const live = liveIntegrations(deps.config);
+  if (live.length > 0) {
+    throw new ConflictError(`The Proving Cohort resets the store and only runs against mock integrations; live now: ${live.join(", ")}. Nothing was changed.`);
+  }
+  if (deps.db.dataDir === ":memory:") {
+    throw new ConflictError("The Proving Cohort needs a file-backed data directory (an in-memory store keeps stale adapter handles after the reset). Nothing was changed.");
+  }
+}
+
+/** Belt and braces: the sibling must report the simulated LLM and mock adapters before anything is wiped. */
+async function assertOffline(sibling: MeridianService): Promise<void> {
+  const notOffline = (await sibling.integrationStatus()).filter((s) => s.mode === "live" || s.mode === "llm").map((s) => s.id);
+  if (notOffline.length > 0) throw new ConflictError(`The Proving Cohort could not force an offline runtime (${notOffline.join(", ")}). Nothing was changed.`);
+}
+
+const g = globalThis as unknown as { __meridianCohortSeeding?: WeakSet<Database> };
+
+/* ───────────────────────────── Seeding ───────────────────────────── */
+
+type Action = { kind: "first_action" | "decision" | "late_decision" | "reverse_payout"; claimId: string; entry: CohortPlanEntry };
+
+interface WaveCounters {
+  straightThrough: number;
+  gate: number;
+  lateEligible: number;
+}
+
+/**
+ * For a claim at the gate: the first simulated day after its decision due date, provided every day on which the
+ * sweep would have sent the "more time needed" notice is a planned outage day. Undefined when the review cannot be
+ * held past the clock (no open decision clock, or a notice would go out and extend it).
+ */
+export function heldDecisionDay(claim: Pick<ClaimRecord, "compliance">, plan: Pick<CohortPlan, "planted" | "lastDay">, arrivalDay: number, timeOf: (day: number) => number): number | undefined {
+  const clock = claim.compliance.clocks.find((c) => c.key === "decision_21d" && c.status === "open" && !c.satisfiedAt && !c.extendedAt);
+  if (!clock) return undefined;
+  const due = Date.parse(clock.dueAt);
+  if (Number.isNaN(due)) return undefined;
+  let noticeDays = 0;
+  for (let day = arrivalDay; day <= plan.lastDay; day++) {
+    const at = timeOf(day);
+    if (at > due) return noticeDays > 0 ? day : undefined;
+    if (due - at <= NOTICE_LEAD_DAYS * DAY_MS) {
+      if (!isOutageDay(plan, day)) return undefined;
+      noticeDays += 1;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Only claims whose decision clock counts calendar days may be left open. For those, the notice days of a claim that
+ * arrived outside the late window can never all fall inside a sweep outage, whatever weekday day 0 is. A business-day
+ * clock (its length in calendar days depends on the weekday) could, and the claim would breach its clock unplanned.
+ */
+export function decisionClockCountsCalendarDays(claim: Pick<ClaimRecord, "compliance">): boolean {
+  return clockCounting(profileForState(claim.compliance.jurisdiction), "decision_21d") === "calendar";
+}
+
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return a.localeCompare(b);
+}
+
+const idList = (ids: readonly string[]) => (ids.length > 0 ? `: ${ids.join(", ")}` : "");
+const dayRange = (r: { from: number; to: number }) => `${r.from}-${r.to}`;
+
+async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Promise<CohortResult> {
+  const started = performance.now();
+  const plan = planCohort(options.seed, options.waves, options.sample);
+  const builders = new Map(cohortBuilders().map((b) => [b.id, b]));
+  const dayZero = policyBookDay(await deps.policies.list());
+  const timeOf = (day: number) => dayZero.getTime() + day * DAY_MS;
+  let today = 0;
+  const sibling = deps.spawn(() => new Date(timeOf(today)), OFFLINE_PATCH);
+  await assertOffline(sibling);
+  await sibling.reset();
+
+  const notes: string[] = [];
+  const errors: string[] = [];
+  const fail = (what: string, err: unknown) => errors.push(`${what}: ${errorMessage(err)}`);
+  const schedule = new Map<number, Action[]>();
+  const at = (day: number, action: Action) => schedule.set(day, [...(schedule.get(day) ?? []), action]);
+  const counters = new Map<WaveId, WaveCounters>(WAVE_IDS.map((w) => [w, { straightThrough: 0, gate: 0, lateEligible: 0 }]));
+  const entryByClaim = new Map<string, CohortPlanEntry>();
+  const held: string[] = [];
+  const leftOpen: string[] = [];
+  const reversed: string[] = [];
+  let submitted = 0;
+  let reviews = 0;
+  let infoRequests = 0;
+  let betterment = 0;
+  let sweeps = 0;
+  let sweepsSkipped = 0;
+  let amendment: { id: string; provingRunId: string; version: string } | undefined;
+
+  const review = async (action: Action, build: (claim: ClaimRecord) => HumanReviewInput): Promise<HumanReviewInput | undefined> => {
+    const current = await sibling.getClaim(action.claimId);
+    if (!current || (current.status !== "awaiting_human" && current.status !== "info_requested")) {
+      errors.push(`review of ${action.claimId} (${action.entry.key}) skipped: claim is ${current?.status ?? "missing"}`);
+      return undefined;
+    }
+    const input = build(current);
+    const after = await sibling.recordHumanReview(action.claimId, input);
+    reviews += 1;
+    if (input.reasonCode === REASON_CODES.betterment) betterment += 1;
+    if (after.status === "failed") errors.push(`claim ${after.id} (${action.entry.key}) failed after its review`);
+    return input;
+  };
+
+  const perform = async (action: Action): Promise<void> => {
+    const { entry, claimId } = action;
+    if (action.kind === "reverse_payout") {
+      const current = await sibling.getClaim(claimId);
+      const paymentId = current?.payment?.status === "posted" ? current.payment.outboundPaymentId : undefined;
+      if (!paymentId) {
+        errors.push(`payout reversal of ${claimId} (${entry.key}) skipped: no posted payout on file`);
+        return;
+      }
+      await sibling.applyPayoutUpdate(paymentId, "returned", "Returned by the receiving bank (scripted cohort reversal)");
+      const reissued = await sibling.advance(claimId);
+      reversed.push(claimId);
+      if (reissued.status !== "closed") errors.push(`claim ${claimId} (${entry.key}) is ${reissued.status} after its payout was re-issued`);
+      return;
+    }
+    if (action.kind === "first_action") {
+      const input = await review(action, (claim) => scriptedFirstAction(claim, entry.script));
+      if (input?.decision === "request_info") {
+        infoRequests += 1;
+        at(today + entry.script.infoWaitDays, { kind: "decision", claimId, entry });
+      }
+      return;
+    }
+    await review(action, (claim) => scriptedDecision(claim, entry.script));
+  };
+
+  const arrive = async (entry: CohortPlanEntry): Promise<void> => {
+    const builder = builders.get(entry.builderId);
+    if (!builder) throw new Error(`Proving Cohort: unknown builder ${entry.builderId}`);
+    const claim = await sibling.submitClaim({ ...builder.build(new Date(timeOf(entry.arrivalDay))), scenario: entry.scenario });
+    submitted += 1;
+    entryByClaim.set(claim.id, entry);
+    const wave = counters.get(entry.wave);
+    if (!wave) throw new Error(`Proving Cohort: unknown wave ${entry.wave}`);
+
+    if (claim.status === "awaiting_human") {
+      if (inLateArrivalWindow(plan, entry)) {
+        const lateDay = heldDecisionDay(claim, plan, entry.arrivalDay, timeOf);
+        if (lateDay !== undefined) {
+          wave.lateEligible += 1;
+          const decideOn = lateDay + entry.script.lateByDays - 1;
+          if (slotsFor(plan.planted.lateReviews, entry.wave).has(wave.lateEligible) && decideOn <= plan.lastDay) {
+            held.push(claim.id);
+            at(decideOn, { kind: "late_decision", claimId: claim.id, entry });
+            return;
+          }
+        }
+      } else if (decisionClockCountsCalendarDays(claim)) {
+        wave.gate += 1;
+        if (slotsFor(plan.planted.leftOpen, entry.wave).has(wave.gate)) {
+          leftOpen.push(claim.id);
+          return;
+        }
+      }
+      at(entry.arrivalDay + entry.script.firstActionDelayDays, { kind: "first_action", claimId: claim.id, entry });
+    } else if (claim.review?.straightThrough && claim.payment?.status === "posted") {
+      wave.straightThrough += 1;
+      if (slotsFor(plan.planted.payoutReversals, entry.wave).has(wave.straightThrough)) at(entry.arrivalDay + 1, { kind: "reverse_payout", claimId: claim.id, entry });
+    } else if (claim.status === "failed") {
+      errors.push(`claim ${claim.id} (${entry.key}) failed at ${claim.run.steps.find((s) => s.status === "failed")?.id ?? "an unknown step"}`);
+    }
+  };
+
+  for (today = 0; today <= plan.lastDay; today++) {
+    for (const entry of plan.entries.filter((e) => e.arrivalDay === today)) {
+      try {
+        await arrive(entry);
+      } catch (err) {
+        fail(`submission of ${entry.key}`, err);
+      }
+    }
+    // Actions scheduled for today (including same-day reviews of today's arrivals), in the order they were scheduled.
+    for (let i = 0; i < (schedule.get(today)?.length ?? 0); i++) {
+      const action = schedule.get(today)?.[i];
+      if (!action) continue;
+      try {
+        await perform(action);
+      } catch (err) {
+        fail(`${action.kind.replace(/_/g, " ")} on ${action.claimId} (${action.entry.key})`, err);
+      }
+    }
+    if (plan.amendment && today === plan.amendment.day) {
+      const { key, toCents, by } = plan.amendment;
+      try {
+        const run = await sibling.runProvingRun({ kind: "what_if", key, to: toCents }, by);
+        const filed = await sibling.proposeThresholdAmendment({ key, to: toCents, proposedBy: by, provingRunId: run.id });
+        await sibling.resolveAmendment(filed.id, "accepted", by);
+        amendment = { id: filed.id, provingRunId: run.id, version: (await sibling.getCharter()).version };
+      } catch (err) {
+        notes.push(`${AMENDMENT_SKIPPED}: ${errorMessage(err)}`);
+      }
+    }
+    if (isOutageDay(plan, today)) {
+      sweepsSkipped += 1;
+    } else {
+      try {
+        await sibling.slaSweep();
+        sweeps += 1;
+      } catch (err) {
+        fail(`SLA sweep on day ${today}`, err);
+      }
+    }
+  }
+  today = plan.lastDay;
+
+  /* What the store holds now. */
+  const claims = (await sibling.listClaims()).filter(isSyntheticClaim);
+  const charterVersions = [...new Set(claims.map((c) => c.grades.filter((gr) => gr.stage === "pre_decision").at(-1)?.charterVersion).filter((v): v is string => v !== undefined))].sort(compareVersions);
+  const crossSignals = claims.flatMap((c) => (c.verification?.fraudSignals ?? []).filter((s) => CROSS_CLAIM_SIGNAL_CODES.has(s.code)).map(() => c.id));
+  const groupSize = new Map<string, number>();
+  for (const e of plan.entries) groupSize.set(`${e.wave}:${e.group}`, (groupSize.get(`${e.wave}:${e.group}`) ?? 0) + 1);
+  const intended = crossSignals.filter((id) => {
+    const e = entryByClaim.get(id);
+    return e !== undefined && (groupSize.get(`${e.wave}:${e.group}`) ?? 0) > 1;
+  }).length;
+  const planned = plannedTotals(plan);
+  const outages = plan.planted.sweepOutages.map((o) => dayRange(o.days)).join(" and ");
+
+  const plantedEffects: string[] = [
+    `Reviewer decisions are scripted: ${plural(reviews, "review")} by ${COHORT_REVIEWERS.map((r) => `"${r}"`).join(" and ")} follow a fixed decision table (deny when verification recommends denial; on a referral for investigation, ask for information first in ${percent(REQUEST_INFO_RATE)} of scripts, then approve or deny under the Duties After Loss condition; approve otherwise). ${plural(infoRequests, "information request")} were sent.`,
+    "Review delays are drawn from the seeded generator: 0-4 days to a first action, 2-20 days between an information request and the decision. The clock does not move within a day.",
+    `${plural(betterment, "water or fire approval")} above ${money(BETTERMENT_FLOOR_CENTS)} ${betterment === 1 ? "was" : "were"} reduced by 15% with reason code ${REASON_CODES.betterment} (${percent(BETTERMENT_RATE)} of scripts do this); these corrections are what creates the Calibration Log amendment.`,
+    `${plural(held.length, "review")} of ${planned.lateReviews} planned ${held.length === 1 ? "was" : "were"} held until after the decision due date (SLA-breach deviations)${idList(held)}. So that no "more time needed" notice extended those clocks, the daily SLA sweep was skipped on days ${outages} (${plural(sweepsSkipped, "scripted outage day")}).`,
+    `${plural(reversed.length, "straight-through payout")} of ${planned.payoutReversals} planned ${reversed.length === 1 ? "was" : "were"} returned the day after payment and re-issued (rework paths)${idList(reversed)}.`,
+    `${plural(leftOpen.length, "claim")} of ${planned.leftOpen} planned ${leftOpen.length === 1 ? "was" : "were"} left waiting at the human gate (work in progress)${idList(leftOpen)}.`,
+  ];
+  if (plan.amendment) {
+    plantedEffects.push(
+      amendment
+        ? `On day ${plan.amendment.day} "${plan.amendment.by}" ran proving run ${amendment.provingRunId} on ${plan.amendment.key} at ${money(plan.amendment.toCents)}, filed it as impact-study amendment ${amendment.id} and accepted it, so wave B is graded under charter ${amendment.version}.`
+        : `The day-${plan.amendment.day} threshold amendment (${plan.amendment.key} at ${money(plan.amendment.toCents)}) was planned but not applied; both waves are graded under one charter version.`,
+    );
+  }
+  if (plan.waves === 2) plantedEffects.push("Wave B (days 14-25) repeats wave A's inputs, so a before-and-after comparison of the two waves agrees with a proving-run prediction by construction.");
+
+  notes.push(
+    `${plural(crossSignals.length, "duplicate or split-claim indicator")} fired across cohort claims (five synthetic policies are shared by every claimant); ${intended} of them ${intended === 1 ? "comes" : "come"} from the dataset's intentional duplicate case.`,
+    "Inputs are FNOL builders only (development-split evaluation cases and the demo scenarios); no label or threshold is read, and holdout cases are excluded by test.",
+    "Reproducible for a seed: the plan, claim ids, statuses, routing decisions and Calibration Log counts. Not reproducible: event ids, ledger hashes and absolute dates.",
+  );
+  if (plan.sample !== undefined) notes.push(`Sampled cohort: the first ${plan.buildersPerWave} builders of the canonical list per wave.`);
+  if (plan.unresolvedCollisions > 0) notes.push(`${plural(plan.unresolvedCollisions, "builder")} could not be scheduled without sharing a policy and declared loss day with another claim.`);
+  if (plan.reservedDayOverlaps > 0) {
+    notes.push(`${plural(plan.reservedDayOverlaps, "builder")} ${plan.reservedDayOverlaps === 1 ? "was" : "were"} scheduled where a guessed loss day (a FNOL with no declared date) may coincide with another claim on the same policy.`);
+  }
+  const unplannedBreaches = claims.filter((c) => !held.includes(c.id) && c.compliance.clocks.some((k) => k.status === "breached")).map((c) => c.id);
+  if (unplannedBreaches.length > 0) notes.push(`${plural(unplannedBreaches.length, "other claim")} ended with a breached clock that was not planted${idList(unplannedBreaches)}.`);
+  for (const e of errors) notes.push(`${COHORT_ERROR_PREFIX}${e}`);
+
+  const endsAt = new Date(timeOf(plan.lastDay)).toISOString();
+  const status: CohortStatus = {
+    loaded: true,
+    generator: COHORT_GENERATOR,
+    seed: plan.seed,
+    waves: plan.waves,
+    claims: claims.length,
+    dayZero: dayZero.toISOString(),
+    endsAt,
+    charterVersions,
+    plantedEffects,
+    crossClaimSignals: crossSignals.length,
+    routing: { ...DEFAULT_ROUTING },
+    notes,
+  };
+
+  // Counts, ids and versions only: no narrative, no letter text.
+  await deps.ledger.append({
+    ts: endsAt,
+    actor: COHORT_ACTOR,
+    action: "cohort.seeded",
+    category: "ops",
+    mode: "system",
+    detail: {
+      generator: COHORT_GENERATOR,
+      seed: plan.seed,
+      waves: plan.waves,
+      sample: plan.sample,
+      claims: claims.length,
+      submitted,
+      reviews,
+      infoRequests,
+      bettermentAdjustments: betterment,
+      sweeps,
+      sweepsSkipped,
+      payoutReversals: reversed.length,
+      lateReviews: held.length,
+      leftOpen: leftOpen.length,
+      crossClaimSignals: crossSignals.length,
+      charterVersions,
+      amendmentId: amendment?.id,
+      provingRunId: amendment?.provingRunId,
+      dayZero: status.dayZero,
+      endsAt,
+      errors: errors.length,
+    },
+  });
+  const ledger = await sibling.verifyLedger();
+  await deps.db.collection<CohortStatus & { id: string }>("meta").upsert({ id: COHORT_MARKER_ID, ...status });
+
+  return {
+    status,
+    claims: claims.length,
+    reviews,
+    sweeps,
+    payoutReversals: reversed.length,
+    ledgerOk: ledger.ok,
+    elapsedMs: Math.round(performance.now() - started),
+  };
+}
+
+/**
+ * Resets the store, then plays the seeded synthetic history through the real pipeline (mock integrations only).
+ * Throws ValidationError for bad options and ConflictError when an integration is live, the store is in-memory, or
+ * another seeding is running on the same store; in each of those cases nothing has been changed.
+ */
 export async function seedCohort(deps: InsightDeps, opts?: CohortOptions): Promise<CohortResult> {
-  throw new Error("not implemented: WP1");
+  const options = resolveCohortOptions(opts);
+  assertSeedable(deps);
+  g.__meridianCohortSeeding ??= new WeakSet();
+  if (g.__meridianCohortSeeding.has(deps.db)) throw new ConflictError("A Proving Cohort is already being seeded into this store.");
+  g.__meridianCohortSeeding.add(deps.db);
+  try {
+    return await playPlan(deps, options);
+  } finally {
+    g.__meridianCohortSeeding.delete(deps.db);
+  }
 }
