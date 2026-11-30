@@ -65,6 +65,18 @@ const GOVERN: NavItem[] = [
     ),
   },
   {
+    href: "/insights",
+    label: "Process Insights",
+    icon: (
+      <Icon>
+        <circle cx="6" cy="17.5" r="2" />
+        <circle cx="12" cy="8" r="2" />
+        <circle cx="18" cy="14" r="2" />
+        <path d="M7.1 15.8 10.9 9.7M13.7 9.1l2.9 3.5" />
+      </Icon>
+    ),
+  },
+  {
     href: "/audit",
     label: "Audit Ledger",
     icon: (

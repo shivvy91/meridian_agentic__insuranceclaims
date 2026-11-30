@@ -58,6 +58,7 @@ const TASK_OWNERS: readonly { prefix: string; agent: AgentId }[] = [
   { prefix: "fnol.", agent: "intake-agent" },
   { prefix: "claim.verify", agent: "verification-agent" },
   { prefix: "grade.", agent: "assayer-agent" },
+  { prefix: "charter.", agent: "assayer-agent" },
   { prefix: "letter.", agent: "comms-agent" },
 ];
 

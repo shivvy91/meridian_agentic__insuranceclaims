@@ -3,6 +3,7 @@
 import { getMeridian } from "@/core/runtime";
 import { STEP_ORDER } from "@/agents/registry";
 import { aggregateConformance } from "@/agents/assayer";
+import { insightsAsOf } from "@/insights/format";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge, Card, KpiTile, PageHeader } from "@/components/ui";
@@ -21,15 +22,17 @@ export const metadata: Metadata = { title: "Process Charter" };
 
 export default async function AssayerPage() {
   const svc = getMeridian();
-  const [charter, claims, decisions, proposals, provingRuns] = await Promise.all([
+  const [charter, claims, decisions, proposals, provingRuns, cohort] = await Promise.all([
     svc.getCharter(),
     svc.listClaims(),
     svc.listCalibrations(),
     svc.listAmendments(),
     svc.listProvingRuns(),
+    svc.cohortStatus(),
   ]);
   const agentNames: Record<string, string> = Object.fromEntries(svc.agents().map((a) => [a.id, a.name]));
-  const conformance = aggregateConformance(claims, charter);
+  // A seeded cohort is dated on a simulated clock that runs past the wall clock: evaluate open clocks at its end.
+  const conformance = aggregateConformance(claims, charter, insightsAsOf(new Date(), cohort));
   const controlCount = charter.nodes.reduce((sum, n) => sum + n.controls.length, 0);
   const openProposals = proposals.filter((p) => p.status === "proposed").length;
   const agreed = decisions.filter((d) => d.agreed).length;

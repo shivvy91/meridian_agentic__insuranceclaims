@@ -30,7 +30,16 @@ const pages = {
   integrations: () => import("@/app/integrations/page"),
   regulatory: () => import("@/app/regulatory/page"),
   notFound: () => import("@/app/not-found"),
+  charter: () => import("@/app/charter/page"),
+  insightsPaths: () => import("@/app/insights/page"),
+  insightsDwell: () => import("@/app/insights/dwell/page"),
+  insightsProving: () => import("@/app/insights/proving/page"),
+  insightsVersions: () => import("@/app/insights/versions/page"),
+  insightsDossier: () => import("@/app/insights/dossier/page"),
+  insightsSourcebook: () => import("@/app/insights/sourcebook/page"),
 };
+
+const INSIGHT_PAGES = ["insightsPaths", "insightsDwell", "insightsProving", "insightsVersions", "insightsDossier", "insightsSourcebook"] as const;
 
 describe("pages (empty store)", () => {
   it("Command Center shows the first-run empty state", async () => {
@@ -42,6 +51,20 @@ describe("pages (empty store)", () => {
 
   it("Claims list shows its empty state", async () => {
     expect(await render(pages.claims)).toContain("No claims on file");
+  });
+
+  it("every Process Insights page renders on an empty store, with the section navigation", async () => {
+    for (const key of INSIGHT_PAGES) {
+      const html = await render(pages[key]);
+      expect(html, key).toContain('href="/insights/sourcebook"');
+      expect(html, key).not.toContain("not implemented");
+    }
+  });
+
+  it("the insights hub offers to load the Proving Cohort when there is nothing to show", async () => {
+    const html = await render(pages.insightsPaths);
+    expect(html).toContain("No claims yet");
+    expect(html).toContain("Load the Proving Cohort");
   });
 });
 
@@ -95,6 +118,34 @@ describe("pages (seeded demo)", () => {
     expect(html).toContain("Needs legal review");
     expect(html).toContain("Model text");
     expect(html).toContain("not legal advice");
+  });
+
+  it("Process Charter renders the charter, the Calibration Log and the proving-run state of each open amendment", async () => {
+    const html = await render(pages.charter);
+    expect(html).toContain("Calibration Log");
+    expect(html).toContain("Charter amendments");
+  });
+
+  it("every Process Insights page renders over the demo book with no percentage for a five-claim sample", async () => {
+    const titles: Record<(typeof INSIGHT_PAGES)[number], string> = {
+      insightsPaths: "Worked Paths",
+      insightsDwell: "Dwell",
+      insightsProving: "Proving Runs",
+      insightsVersions: "Charter Versions",
+      insightsDossier: "Charter Dossier",
+      insightsSourcebook: "Sourcebook",
+    };
+    for (const key of INSIGHT_PAGES) {
+      const html = await render(pages[key]);
+      expect(html, key).toContain(titles[key]);
+      expect(html, key).not.toContain("not implemented");
+      expect(html.toLowerCase(), key).not.toContain("root cause");
+      expect(html.toLowerCase(), key).not.toContain("happy path");
+    }
+    // Five demo claims: shares are counts ("1 of 5"), never a percentage of claims.
+    const paths = await render(pages.insightsPaths);
+    expect(paths).toMatch(/1 of 5/);
+    expect(paths).not.toMatch(/\d of 5 \(\d+%\)/);
   });
 
   it("not-found renders", async () => {

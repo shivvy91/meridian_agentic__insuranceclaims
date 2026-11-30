@@ -67,8 +67,10 @@ export const demoSection: DemoSection = async (meridian, io, args) => {
     .filter((p) => p.status === "proposed" && p.source !== "impact_study")
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   if (proposed.length === 0) io.line("1. No proposed amendment from other origins is in the store, so there is nothing to replay yet.");
-  for (const proposal of proposed.slice(0, MAX_AMENDMENT_REPLAYS)) {
-    io.line(`1. Proposed amendment ${proposal.id} (${proposal.title})`);
+  const replayed = proposed.slice(0, MAX_AMENDMENT_REPLAYS);
+  for (const [i, proposal] of replayed.entries()) {
+    const label = replayed.length > 1 ? `1${String.fromCharCode(97 + i)}` : "1";
+    io.line(`${label}. Proposed amendment ${proposal.id} (${proposal.title})`);
     printRun(io, await meridian.runProvingRun({ kind: "amendment", amendmentId: proposal.id }, ANALYST));
   }
   if (proposed.length > MAX_AMENDMENT_REPLAYS) io.line(io.dim(`   ${proposed.length - MAX_AMENDMENT_REPLAYS} more proposed amendment(s) not replayed here.`));

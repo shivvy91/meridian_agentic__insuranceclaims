@@ -3,7 +3,7 @@
 import { getMeridian } from "@/core/runtime";
 import { STEP_ORDER } from "@/agents/registry";
 import type { Metadata } from "next";
-import { InsightsNav, ShareText, SyntheticBanner } from "@/components/insights/frame";
+import { CohortLoader, InsightsNav, ShareText, SyntheticBanner } from "@/components/insights/frame";
 import { PathsCanvas } from "@/components/insights/PathsCanvas";
 import { WorkedPathsTable } from "@/components/insights/WorkedPathsTable";
 import { Badge, Card, EmptyState, KpiTile, PageHeader } from "@/components/ui";
@@ -120,6 +120,7 @@ export default async function WorkedPathsPage() {
           <EmptyState title="No claims yet">
             Load the demo claims from the Command Center, or seed the Proving Cohort (<code className="mono">npm run cohort</code>), to see how claims move through the charter.
           </EmptyState>
+          <CohortLoader cohort={cohort} />
         </Card>
       ) : (
         <>

@@ -1,5 +1,5 @@
 /**
- * npm run demo [-- --keep]
+ * npm run demo [-- --keep] [-- --no-insights] [-- --export=<dir>] [-- --proving-limit=<whole dollars>]
  *
  * Runs every demo scenario end-to-end through the agent workforce (offline by default: simulated LLM,
  * mock integrations) on a movable clock: every claim is reported on day 0; then the clock time-travels one
@@ -7,8 +7,11 @@
  * day 0, the decision on day 61) and the daily MDL-902 SLA sweep runs, sending §7B letters as they fall due.
  * It stops once every scripted review is applied and every open claim has had its first §7B letter, then
  * verifies the hash-chained audit ledger and prints a summary.
+ * It then runs the Process Insights sections over that history (Sourcebook drafting, worked paths, dwell and
+ * rework, a proving run that files and accepts an impact-study amendment, the charter redline and the dossier)
+ * and verifies the ledger again. --no-insights skips them; --export=<dir> writes the event log and dossier files.
  * Resets the data dir first unless --keep. Exit code 1 if the ledger fails verification, a scenario
- * errors, or a claim misses its expected path.
+ * errors, a claim misses its expected path, or an insights section fails.
  */
 import { loadConfig } from "@/core/config";
 import { headlineGrade } from "@/core/metrics";
@@ -16,6 +19,27 @@ import { createMeridian, needsSlaMonitoring } from "@/core/runtime";
 import type { MeridianService } from "@/core/service";
 import type { ClaimRecord, HumanReviewInput, SlaClock, SlaClockKey, SlaSweepResult } from "@/core/types";
 import { DEMO_SCENARIOS, reviewSchedule, type DemoScenario } from "@/data/scenarios";
+import { demoSection as dossierSection } from "./demo-sections/dossier";
+import { demoSection as dwellSection } from "./demo-sections/dwell";
+import { createDemoIo, type DemoSection } from "./demo-sections/io";
+import { demoSection as pathsSection } from "./demo-sections/paths";
+import { demoSection as provingSection } from "./demo-sections/proving";
+import { demoSection as redlineSection } from "./demo-sections/redline";
+import { demoSection as sourcebookSection } from "./demo-sections/sourcebook";
+
+/**
+ * Process Insights sections, in demo order. Sourcebook runs first so the amendment it files is on the table when
+ * the proving run looks at every open amendment; the redline and dossier run after the proving section has
+ * accepted its impact-study amendment, so they show the new charter version.
+ */
+const INSIGHT_SECTIONS: readonly (readonly [string, DemoSection])[] = [
+  ["sourcebook", sourcebookSection],
+  ["paths", pathsSection],
+  ["dwell", dwellSection],
+  ["proving", provingSection],
+  ["redline", redlineSection],
+  ["dossier", dossierSection],
+];
 
 const DAY_MS = 86_400_000;
 /** Safety cap on the time-travel loop. */
@@ -251,10 +275,34 @@ async function main(): Promise<number> {
   console.log(`          human–agent agreement ${pct(metrics.humanAgreementRate)} · SLA met ${pct(metrics.slaMetRate)} · ${metrics.openSlaClocks} open clocks · ledger ${metrics.ledgerOk ? green("ok") : red("BROKEN")}`);
   console.log(`  ${bold("Letters")} ${letters.length} (${byKind})`);
   console.log(`  ${bold("Charter")} ${proposals.length} charter amendment(s) from human corrections${proposals.length ? `: ${proposals.map((p) => p.title).join("; ")}` : ""}`);
-  console.log(dim(`\n  Explore it: npm run dev → http://localhost:3000   ·   npm run ledger:verify   ·   npm run sla:sweep -- --as-of=YYYY-MM-DD\n`));
 
+  const explore = `Explore it: npm run dev → http://localhost:3000   ·   npm run ledger:verify   ·   npm run sla:sweep -- --as-of=YYYY-MM-DD`;
   const pathsOk = runs.every((r) => r.claim && actualPath(latest.get(r.claim.id) ?? r.claim) === r.scenario.expectedPath);
-  return ledger.ok && pathsOk ? 0 : 1;
+  if (process.argv.includes("--no-insights")) {
+    console.log(dim(`\n  ${explore}\n`));
+    return ledger.ok && pathsOk ? 0 : 1;
+  }
+
+  // Process Insights: derived read models over the history above. Expected paths were checked before this point
+  // because the proving section accepts an amendment, which changes routing for later claims only.
+  console.log(`\n${bold(cyan("━━"))} ${bold("Process Insights")} ${dim("— how the work actually ran, measured from the ledger")}`);
+  const io = createDemoIo();
+  const args = process.argv.slice(2);
+  let insightsOk = true;
+  for (const [name, run] of INSIGHT_SECTIONS) {
+    try {
+      await run(meridian, io, args);
+    } catch (err) {
+      insightsOk = false;
+      console.log(`  ${FAIL} ${name} section failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  section("Audit ledger after the insights sections");
+  const after = await meridian.verifyLedger();
+  console.log(`  ${after.ok ? OK : FAIL} ${after.ok ? "hash chain intact" : "hash chain BROKEN"} · ${after.count} events`);
+  console.log(dim(`\n  ${explore}`));
+  console.log(dim(`  Process Insights: http://localhost:3000/insights   ·   npm run cohort (a 70-claim synthetic history for the analytics)\n`));
+  return ledger.ok && pathsOk && insightsOk && after.ok ? 0 : 1;
 }
 
 main().then(

@@ -737,7 +737,7 @@ export interface EventLog {
 export interface PathVariant {
   /** Tokens joined with ">". */
   key: string;
-  /** StepId, "human_review:auto", "human_review:human", suffix "+info", suffix "~" for skipped. */
+  /** StepId, "human_review:auto", "human_review:human", suffix "+info" (an information request; "human_review+info" when not yet decided), suffix "~" for skipped, and a final "(open)" on a case that has not closed. */
   tokens: string[];
   cases: number;
   caseIds: string[];
