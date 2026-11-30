@@ -19,7 +19,7 @@ import { MDL_902, NAIC_MODEL_PROFILE, REGULATORY_PROFILES, describeDayCounting, 
 import type { CharterControl, CharterEdge, CharterNode, Hallmark, ProcessCharter, RoutingThresholdKey } from "@/core/types";
 import { ENFORCEMENT_LABEL, GATE_RULES, controlEnforcement, enforcementNote } from "../control-coverage";
 import { FINENESS_QUESTIONS, type FinenessCheckId } from "../fineness";
-import { UNKNOWN_VERSION, isCataloguedReference, verifierLabel } from "../hallmarks";
+import { UNKNOWN_VERSION, citesOutsideRegistry, isCataloguedReference, verifierLabel } from "../hallmarks";
 import { WARRANT_LABEL, stepWarrants } from "../warrants";
 import { GENERATED_NOTE, canonicalCharterHash, printableLine } from "./canonical";
 import { EXCEPTION_PATHS } from "./exceptions";
@@ -78,9 +78,16 @@ const controlsOf = (n: CharterNode): CharterControl[] => (Array.isArray(n.contro
 
 const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
-/** "2026-09-01" for an ISO instant; the escaped text for anything else. */
-function day(value: unknown): string {
-  const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
+/** An ISO-8601 calendar date or instant, as the charter module writes them. */
+const ISO_DATE_OR_INSTANT = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
+/**
+ * "2026-09-01" for an ISO date or instant; the escaped text for anything else. The shape is checked before parsing:
+ * `Date.parse` alone reads free text such as "x 1" as a day in 2001, and the procedure must not print a date that
+ * nobody wrote.
+ */
+export function day(value: unknown): string {
+  const ms = typeof value === "string" && ISO_DATE_OR_INSTANT.test(value) ? Date.parse(value) : Number.NaN;
   return Number.isNaN(ms) ? mdText(value) : new Date(ms).toISOString().slice(0, 10);
 }
 
@@ -92,10 +99,16 @@ function minutes(mins: number): string {
 }
 
 /** The reference a control cites, as printed: the registry entry, the withheld marker, or a dash. */
-export function referenceText(ref: string | undefined): string {
-  if (ref === undefined || ref.trim() === "") return "—";
-  return isCataloguedReference(ref) ? mdText(ref) : WITHHELD_REFERENCE;
+export function referenceText(ref: unknown): string {
+  if (isCataloguedReference(ref)) return mdText(ref);
+  return citesOutsideRegistry(ref) ? WITHHELD_REFERENCE : "—";
 }
+
+/** A flow's condition as text; "" when it has none. A stored value that is not text is printed as text, not trusted to be it. */
+const conditionOf = (e: CharterEdge): string => {
+  const condition: unknown = e.condition;
+  return typeof condition === "string" ? condition : condition === undefined || condition === null ? "" : String(condition);
+};
 
 function enforcementText(controlId: string): string {
   const note = enforcementNote(controlId);
@@ -194,7 +207,7 @@ export function renderProcedureMarkdown(charter: ProcessCharter, ctx: DossierCon
     if (next.length === 0) push("Next: the run ends here.", "");
     else {
       push("Next:", "");
-      for (const e of next) push(`- to ${mdText(labelOf.get(e.to) ?? e.to)} (${mdCode(e.to)})${e.condition ? `, when ${mdText(e.condition)}` : ""}`);
+      for (const e of next) push(`- to ${mdText(labelOf.get(e.to) ?? e.to)} (${mdCode(e.to)})${conditionOf(e) ? `, when ${mdText(conditionOf(e))}` : ""}`);
       push("");
     }
   });
@@ -231,7 +244,7 @@ export function renderProcedureMarkdown(charter: ProcessCharter, ctx: DossierCon
   /* 5. Decision points */
   const outgoing = new Map<string, CharterEdge[]>();
   for (const e of edges) outgoing.set(e.from, [...(outgoing.get(e.from) ?? []), e]);
-  const decisionEdges = edges.filter((e) => (e.condition ?? "").trim() !== "" || (outgoing.get(e.from)?.length ?? 0) > 1);
+  const decisionEdges = edges.filter((e) => conditionOf(e).trim() !== "" || (outgoing.get(e.from)?.length ?? 0) > 1);
   push("## 5. Decision points", "");
   if (decisionEdges.length === 0) push("The charter declares no conditional flow.", "");
   else {
@@ -240,7 +253,7 @@ export function renderProcedureMarkdown(charter: ProcessCharter, ctx: DossierCon
         ["After step", "Condition", "Goes to", "Branch"],
         decisionEdges.map((e) => [
           `${mdText(labelOf.get(e.from) ?? e.from)} (${mdCode(e.from)})`,
-          e.condition ? mdText(e.condition) : "—",
+          conditionOf(e) ? mdText(conditionOf(e)) : "—",
           `${mdText(labelOf.get(e.to) ?? e.to)} (${mdCode(e.to)})`,
           (outgoing.get(e.from)?.length ?? 0) > 1 ? "one of several ways out" : "the only way out: the condition describes what happens inside the step",
         ]),

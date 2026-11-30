@@ -862,10 +862,13 @@ describe("DwellTable, GatePanel and BottleneckCallout over crafted reports", () 
     expect(text).toContain("Scripted in the Proving Cohort.");
   });
 
-  it("says no waiting time was measured instead of naming a step when there is no bottleneck", async () => {
+  it("says no step stands out instead of naming one when there is no bottleneck, without claiming every wait is zero", async () => {
     const { BottleneckCallout } = await load();
     const none = textOf(renderToStaticMarkup(createElement(BottleneckCallout, { report: reportOf(), charter: CHARTER })));
-    expect(none).toContain("No waiting time measured");
+    expect(none).toContain("No step stands out");
+    // Median waits can all be zero while single gate waits are long: the copy must not say no waiting was measured.
+    expect(none).not.toContain("No waiting time measured");
+    expect(none).toContain("gate panel");
     expect(none).not.toContain("Largest median wait");
     const some = textOf(
       renderToStaticMarkup(createElement(BottleneckCallout, { report: reportOf({ bottleneck: { step: "payment", basis: "Median wait before start 5.0 h over 3 starts: the time since the previous step in the claim ended." } }), charter: CHARTER })),

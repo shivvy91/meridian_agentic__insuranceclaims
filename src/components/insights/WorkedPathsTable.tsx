@@ -13,6 +13,7 @@ import type { PathVariant, PathsReport, ProcessCharter } from "@/core/types";
 import { MIN_RATE_N } from "@/insights/format";
 import { describeVariant, mostCommonPath, parsePathToken, type PathToken } from "@/insights/paths";
 import { ShareText } from "./frame";
+import { InsightStyles } from "./InsightStyles";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -58,7 +59,8 @@ export function WorkedPathsTable({ report, charter }: { report: PathsReport; cha
       <style href="meridian-insights-paths-table" precedence="default">
         {PATHS_TABLE_CSS}
       </style>
-      <div className="table-wrap">
+      <InsightStyles />
+      <div className="table-wrap ins-scroll">
         <table className="table wp-table">
           <caption>
             Path variants: {plural(report.variants.length, "distinct path")} across {plural(report.caseCount, "claim")} ({report.closedCaseCount} closed), compared with charter v{charter.version}. Each claim
@@ -163,6 +165,7 @@ export function WorkedPathsTable({ report, charter }: { report: PathsReport; cha
 const PATHS_TABLE_CSS = `
 .wp-table td { vertical-align: top; }
 .wp-table th:nth-child(2) { width: 46%; }
+.wp-table td:nth-child(6) { min-width: 13ch; }
 .wp-reading { margin: 0 0 6px; font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .wp-path { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 0; min-width: 320px; }
 .wp-tok { display: inline-flex; align-items: baseline; gap: 5px; padding: 2px 7px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); font-size: 0.75rem; line-height: 1.5; }

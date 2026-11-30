@@ -20,6 +20,7 @@ import { enforcementNote } from "@/insights/control-coverage";
 import { uriComponent } from "@/insights/dossier";
 import { UNKNOWN_VERSION, verifierLabel } from "@/insights/hallmarks";
 import { WARRANT_LABEL, type StepWarrantRow } from "@/insights/warrants";
+import { InsightStyles } from "./InsightStyles";
 
 const HALLMARK_CSS = `
 .hm-summary { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 0.875rem; }
@@ -41,9 +42,12 @@ const HALLMARK_CSS = `
 
 export function HallmarkStyles(): ReactElement {
   return (
-    <style href="meridian-insights-hallmarks" precedence="default">
-      {HALLMARK_CSS}
-    </style>
+    <>
+      <style href="meridian-insights-hallmarks" precedence="default">
+        {HALLMARK_CSS}
+      </style>
+      <InsightStyles />
+    </>
   );
 }
 
@@ -161,7 +165,7 @@ export function HallmarkList({ hallmarks, charter }: { hallmarks: readonly Hallm
       {hallmarks.length === 0 ? (
         <p className="small muted">This charter version declares no controls.</p>
       ) : (
-        <div className="table-wrap hm-scroll" role="region" aria-label="Hallmarks, one line per control (scrolls sideways on a narrow screen)" tabIndex={0}>
+        <div className="table-wrap ins-scroll hm-scroll" role="region" aria-label="Hallmarks, one line per control (scrolls sideways on a narrow screen)" tabIndex={0}>
           <table className="table hm-table">
             <caption>
               Hallmarks: one line per control, with whether any evaluator replays it, where it came from and since which version, who verified it, what authority it cites, and how many claims
@@ -249,7 +253,7 @@ export function StepWarrantsTable({ rows }: { rows: readonly StepWarrantRow[] })
   return (
     <div className="stack-sm">
       <HallmarkStyles />
-      <div className="table-wrap">
+      <div className="table-wrap ins-scroll">
         <table className="table hm-table">
           <caption>Step Warrants: who is entitled to decide each step as the code is wired today, and the model tasks behind that label.</caption>
           <thead>

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "@/core/config";
 import { createMeridian } from "@/core/runtime";
 import type { CohortOptions } from "@/core/types";
-import { cohortErrors } from "@/insights/cohort";
+import { cohortErrorCount } from "@/insights/cohort";
 import { demoSection as cohortSection } from "./demo-sections/cohort";
 import { createDemoIo, flagValue, type DemoSection } from "./demo-sections/io";
 
@@ -62,7 +62,7 @@ async function main(): Promise<number> {
 
   const result = await meridian.seedCohort(opts);
   notBefore = Date.parse(result.status.endsAt ?? "") || 0;
-  const errors = cohortErrors(result.status);
+  const errorCount = cohortErrorCount(result.status);
   io.line(
     `${result.claims} claims · ${result.reviews} scripted reviews · ${result.sweeps} daily sweeps · ${result.payoutReversals} payout reversal(s) · ${(result.elapsedMs / 1000).toFixed(1)} s`,
   );
@@ -92,12 +92,12 @@ async function main(): Promise<number> {
   io.section("Audit ledger");
   const ledger = await meridian.verifyLedger();
   io.line(ledger.ok ? `✓ hash chain intact · ${ledger.count} events · head ${ledger.headHash.slice(0, 12)}…` : `✗ chain broken at seq ${ledger.brokenAtSeq}: ${ledger.reason}`);
-  if (errors.length > 0) io.line(`✗ ${errors.length} seeding error(s), listed above`);
+  if (errorCount > 0) io.line(`✗ ${errorCount} seeding error(s), listed above`);
   if (sectionFailures > 0) io.line(`✗ ${sectionFailures} insight section(s) failed`);
   io.line(io.dim("Explore it: npm run dev → http://localhost:3000/insights"));
   io.line("");
 
-  return ledger.ok && result.ledgerOk && errors.length === 0 && sectionFailures === 0 ? 0 : 1;
+  return ledger.ok && result.ledgerOk && errorCount === 0 && sectionFailures === 0 ? 0 : 1;
 }
 
 main().then(

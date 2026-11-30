@@ -9,9 +9,9 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)
 ![Claude API](https://img.shields.io/badge/Claude_API-structured_outputs-d97757)
-![Tests](https://img.shields.io/badge/tests-1%2C128_passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-2%2C396_passing-2ea44f)
 ![Evals](https://img.shields.io/badge/evals-55_labeled_cases%2C_CI--gated-2ea44f)
-![Red team](https://img.shields.io/badge/red--team-203_attacks_%26_abuse_tests-8250df)
+![Red team](https://img.shields.io/badge/red--team-264_attacks_%26_abuse_tests-8250df)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 <img src="docs/media/walkthrough.gif" width="880" alt="Walkthrough: load demo claims, review queue, Process Charter overlay, human adjusts a payout, Stripe payout, assayer calibration log, verified audit ledger" />
@@ -48,6 +48,45 @@ against a governed, versioned **Process Charter**, grades it on six dimensions, 
 turns human corrections into **charter amendments** through a **Calibration Log**. A daily **Vercel Cron** sweep
 enforces NAIC Model Regulation 902 timeliness (15-day acknowledgment, 21-day decision, 45-day status letters).
 
+## Process Insights
+
+**Process Insights** (`/insights`) applies standard process-mining measurements to the agents' own runs, read from the
+hash-chained ledger: an event log, path variants, waiting time, rework and driver analysis. It also adds governance
+tools: replaying past routing before anyone accepts a charter change, generating the procedure and BPMN from any
+charter version, and drafting charter controls from pasted documents, with every quotation checked against the
+document in code.
+
+| Feature | What it shows |
+|---|---|
+| **Proving Cohort** | ~70 synthetic claims through the real pipeline with scripted reviewers; every planted effect listed in a banner |
+| **Trace Register** | The ledger as an event log, one case per claim, exported as XES or JSON |
+| **Worked Paths** | Path variants and traversal counts on the charter's flows, plus undeclared step orders |
+| **Dwell and Rework Assay** | Waiting time per step, review-gate dwell, rework; Deviation Drivers one attribute at a time |
+| **Proving Run** | Which straight-through claims a proposed threshold would have sent to a person, before anyone accepts it |
+| **Charter Redline and Version Cohorts** | Diffs between charter versions tied to the person who accepted each change; claims per version side by side |
+| **Charter Dossier** | Markdown procedure, BPMN 2.0 XML and canonical JSON generated from a charter version, with hashes |
+| **Fineness Check, Hallmarks, Step Warrants** | 15 well-formedness checks (no score), provenance per control, who decides each step |
+| **Sourcebook** | Findings drafted from a pasted document, each quotation verified in code; a person files one as an amendment |
+
+```bash
+npm run cohort     # resets the local store, seeds ~70 synthetic claims (about a minute), prints every insights section
+npm run dev        # http://localhost:3000/insights
+```
+
+Six new pages and 20 new API routes. The cohort's reviewer behaviour is authored, so these views demonstrate the
+measurements; they are not findings. Shares print as "k of n", with a percentage only from 30 claims. No source in
+the research showed commercial process-intelligence tooling grading or conformance-checking individual agent runs,
+which Meridian does on every claim. What this mirrors and what it does not, with source confidence:
+[docs/insights](docs/insights/README.md).
+
+| Worked Paths | Proving Run |
+|---|---|
+| ![Worked Paths](docs/media/screenshots/insights-paths.jpg) | ![Proving Run](docs/media/screenshots/insights-proving.jpg) |
+| **Sourcebook** | **Charter Dossier** |
+| ![Sourcebook](docs/media/screenshots/insights-sourcebook.jpg) | ![Charter Dossier](docs/media/screenshots/insights-dossier.jpg) |
+| **Dwell and Rework Assay** | **Charter Redline and Version Cohorts** |
+| ![Dwell and Rework](docs/media/screenshots/insights-dwell.jpg) | ![Versions](docs/media/screenshots/insights-versions.jpg) |
+
 ## What this repo demonstrates
 
 | Skill | Evidence |
@@ -55,11 +94,14 @@ enforces NAIC Model Regulation 902 timeliness (15-day acknowledgment, 21-day dec
 | **Production LLM integration** | Anthropic SDK structured outputs with Zod schemas, explicit effort per task, prompt-cached system prompts, server-side refusal fallback, model from env/Models API (nothing hard-coded) — [`src/core/llm.ts`](src/core/llm.ts), [ADR 0011](docs/adr/0011-model-configuration-effort-refusal-fallback.md) |
 | **Safe agent design** | "Code owns the numbers": the model supplies judgment and prose, never amounts — a fully compromised model still pays exactly the contract amount — [ADR 0002](docs/adr/0002-structured-outputs-code-owns-the-numbers.md), [`tests/redteam/`](tests/redteam) |
 | **Evaluation discipline** | 55 labeled FNOL cases, CI-gated thresholds, baseline → eval-driven fixes → **blind challenge set** with honestly reported misses — [docs/EVALS.md](docs/EVALS.md) |
-| **Adversarial testing** | Prompt injection through the real pipeline, malicious-model simulation, model-failure modes, XSS, PII, SOQL injection, webhook spoofing — [docs/SAFETY.md](docs/SAFETY.md) |
+| **Adversarial testing** | Prompt injection through the real pipeline, malicious-model simulation, model-failure modes, XSS, PII, SOQL injection, webhook spoofing, injection through Sourcebook documents, escaping in BPMN and Markdown exports — [docs/SAFETY.md](docs/SAFETY.md) |
 | **AI governance** | Governed Process Charter, conformance grading, human-in-the-loop with defense-in-depth routing, calibration log, attestation; mapped to the NAIC AI Model Bulletin — [docs/AI_GOVERNANCE.md](docs/AI_GOVERNANCE.md) |
 | **Observability** | Every LLM call audited (mode, fallback reason, tokens, latency); AI Operations dashboard and per-claim AI trace — [`src/core/telemetry.ts`](src/core/telemetry.ts) |
 | **Domain depth** | NAIC MDL-902 clocks with state profiles, §7A denial-citation control, HO-3 deductible order and special sub-limits, FSC data model, Stripe v2 outbound payments — [`src/core/regulatory.ts`](src/core/regulatory.ts) |
-| **Engineering rigor** | Strict TypeScript, 1,128 tests, idempotent steps, hash-chained ledger with truncation detection, signed admin sessions, CSRF defense, fail-closed production defaults, 12 ADRs |
+| **Process-mining analytics over agent traces** | An event log built from the hash-chained ledger (XES and JSON), path variants, waiting time, rework and driver analysis over the agents' runs, as derived read models that never write a claim; counts instead of percentages under 30 claims, synthetic data labelled on every page — [docs/insights](docs/insights/README.md), [`src/insights/event-log.ts`](src/insights/event-log.ts) |
+| **Grounded extraction with code-side verification** | The Sourcebook drafts findings from a pasted document; code rejects any quotation not in the document and any number not in the quotation, takes a regulatory reference only from the registry (never from the model), and a finding can only become a declared control that a person files and another decision accepts — [docs/insights/sourcebook.md](docs/insights/sourcebook.md), [`tests/redteam/sourcebook-injection.test.ts`](tests/redteam/sourcebook-injection.test.ts) |
+| **What-if replay before a governance change** | A Proving Run replays past routing under a proposed threshold, with a reproduction check, and acceptance cites it in the ledger; thresholds only tighten, and a stale amendment is refused at acceptance (409) — [docs/insights/proving-run.md](docs/insights/proving-run.md), [`src/insights/proving-run.ts`](src/insights/proving-run.ts) |
+| **Engineering rigor** | Strict TypeScript, 2,396 tests, idempotent steps, hash-chained ledger with truncation detection, signed admin sessions, CSRF defense, fail-closed production defaults, 15 ADRs |
 
 ## Screenshots
 
@@ -77,9 +119,10 @@ enforces NAIC Model Regulation 902 timeliness (15-day acknowledgment, 21-day dec
 
 ```bash
 npm install
-npm run demo       # all 5 scenarios end to end, time-travelling the SLA clock; verifies the ledger
-npm run dev        # http://localhost:3000 → "Load demo claims"
-npm test           # 1,128 unit, integration, e2e and red-team tests
+npm run demo       # all 5 scenarios end to end, time-travelling the SLA clock, then the insights sections; verifies the ledger
+npm run cohort     # Process Insights: resets the local store and seeds ~70 synthetic claims (about a minute)
+npm run dev        # http://localhost:3000 → "Load demo claims"; Process Insights at /insights
+npm test           # 2,396 unit, integration, e2e, insights and red-team tests
 npm run eval       # score the agents on the 55-case golden dataset
 ```
 
@@ -149,6 +192,10 @@ Meridian is a deliberate exercise in **directing AI engineering**, and the commi
    CSRF, ledger truncation, and more).
 4. **Fix, measure, harden.** Every defect was fixed with a regression test; an eval harness and red-team suite were
    added and the engines improved against them, then re-tested on a blind set.
+5. **Process Insights, the same way.** Seven packages were built in parallel against a shared contract pinned by a
+   type-identity test, then reviewed for correctness and security. The correctness review found, among others, a
+   stale threshold amendment that could loosen routing on acceptance; it is now refused with 409
+   ([case study](docs/CASE_STUDY.md#process-insights-how-this-phase-went)).
 
 Commits carry `Co-Authored-By: Claude` trailers. [AGENTS.md](AGENTS.md) is the operating manual the agents follow.
 
@@ -157,12 +204,13 @@ Commits carry `Co-Authored-By: Claude` trailers. [AGENTS.md](AGENTS.md) is the o
 | | |
 |---|---|
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Components, Process Charter, grading, HITL, ledger |
-| [ADRs](docs/adr/README.md) | 12 architecture decision records |
+| [ADRs](docs/adr/README.md) | 15 architecture decision records |
+| [Process Insights](docs/insights/README.md) | The nine features, how to see them, what they do and do not mirror, and their limits |
 | [Agent cards](docs/agents/README.md) | One card per agent: inputs, outputs, LLM use, guardrails, failure modes |
 | [EVALS](docs/EVALS.md) | Dataset design, metrics, results, known gaps |
 | [SAFETY](docs/SAFETY.md) | Threat model, controls, proving tests |
 | [AI GOVERNANCE](docs/AI_GOVERNANCE.md) | NAIC AI Model Bulletin and MDL-902 control matrices, model risk lifecycle |
-| [CASE STUDY](docs/CASE_STUDY.md) | The five claims, what was hard, what it does and doesn't prove |
+| [CASE STUDY](docs/CASE_STUDY.md) | The five claims, what was hard, what it does and doesn't prove, and how the Process Insights phase went |
 | [DATA MODEL](docs/DATA_MODEL.md) · [API](docs/API.md) · [DEPLOY](docs/DEPLOY_VERCEL.md) | Reference |
 
 ## Project layout
@@ -171,10 +219,12 @@ Commits carry `Co-Authored-By: Claude` trailers. [AGENTS.md](AGENTS.md) is the o
 src/core/          contracts, orchestrator, HITL gate, ledger, LLM client, guardrails, regulatory engine, telemetry
 src/agents/        intake · verification · assayer · comms · compliance · payment · crm · ops
 src/integrations/  stripe · salesforce · email · vercel   (mock + live adapters)
-src/app/           Next.js dashboard, JSON API, cron, webhooks
+src/insights/      Process Insights: event log, paths, dwell, drivers, proving runs, redline, dossier, Sourcebook, cohort
+src/app/           Next.js dashboard (16 pages), JSON API, cron, webhooks (44 API routes)
+scripts/           demo · cohort · sla-sweep · verify-ledger · eval · demo-sections/ (the insights sections)
 evals/             golden FNOL dataset, harness, thresholds, reports
-tests/             unit · integration · e2e · red-team
-docs/              architecture, ADRs, agent cards, evals, safety, governance, case study, API, deploy
+tests/             unit · integration · e2e · insights · red-team
+docs/              architecture, ADRs, agent cards, evals, safety, governance, case study, insights, API, deploy
 ```
 
 ## Known limitations
@@ -182,7 +232,8 @@ docs/              architecture, ADRs, agent cards, evals, safety, governance, c
 JSON document store (ephemeral on Vercel — production would use Postgres plus WORM anchoring for the ledger head) ·
 no SSO/RBAC beyond an admin token · Salesforce field names validated at runtime, not against a real org · live
 adapters tested only against fake HTTP · Stripe recipient onboarding out of scope · state regulatory profiles beyond
-the model text need legal review · the deterministic engines miss phrasing the eval documents.
+the model text need legal review · the deterministic engines miss phrasing the eval documents · the Proving Cohort is
+synthetic with scripted reviewers · BPMN and XES exports are structurally tested, not schema-validated.
 
 ## License
 

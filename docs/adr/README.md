@@ -21,6 +21,9 @@ openly. Several of the "Negative" sections describe what the POC does **not** do
 | [0010](0010-regulatory-profiles-with-verification-flags.md) | Regulatory profiles with verification flags (`model_text` vs `needs_legal_review`) | Accepted | `src/core/regulatory.ts` |
 | [0011](0011-model-configuration-effort-refusal-fallback.md) | Model configuration via `ANTHROPIC_MODEL` or Models-API discovery, explicit effort, server-side refusal fallback | Accepted | `src/core/llm.ts` |
 | [0012](0012-nextjs-vercel-cron-json-store.md) | Next.js on Vercel with Cron, the JSON document store, and the production migration path | Accepted (store is temporary) | `src/core/db.ts`, `vercel.json` |
+| [0013](0013-insights-as-derived-read-models.md) | Process Insights are derived read models over the claim store and the ledger: computed on read, ordered by ledger sequence, never authoritative | Accepted | `src/insights/`, `src/insights/event-log.ts` |
+| [0014](0014-synthetic-proving-cohort.md) | A seeded, synthetic Proving Cohort played through the real pipeline, with its reviewer behaviour and planted effects disclosed | Accepted | `src/insights/cohort/`, `scripts/cohort.ts` |
+| [0015](0015-sourcebook-grounded-drafting.md) | The Sourcebook: one drafting task with a rule-based simulation, verified in code, that can only propose a declared control a person accepts | Accepted | `src/insights/sourcebook/` |
 
 ## How the decisions fit together
 
@@ -39,6 +42,13 @@ flowchart TD
   A0006 --> A0009
   A0012[0012 Next.js, Vercel, JSON store] --> A0004
   A0012 --> A0007
+  A0004 --> A0013[0013 Insights as derived read models]
+  A0005 --> A0013
+  A0013 --> A0014[0014 Synthetic Proving Cohort]
+  A0007 --> A0014
+  A0005 --> A0015[0015 Sourcebook grounded drafting]
+  A0002 --> A0015
+  A0003 --> A0015
 ```
 
 ## Writing a new ADR

@@ -21,12 +21,17 @@ performance view would normally show cannot be measured, and the page says so in
 
 - **Summary tiles:** claims; claims with rework as "k of n"; whether the clock is measured or simulated; claims
   waiting at the review gate (counted, not timed).
-- **Bottleneck callout:** the one step with the largest median wait and the basis of that figure. When no wait was
-  measured it says so and names no step.
+- **Bottleneck callout:** the one step with the largest median wait and the basis of that figure. When every step's
+  median wait is zero it names no step. That does not mean nothing waited: in the terminal demo's five claims the
+  gate's median dwell is under a second while its longest decided wait is 61 days, and the gate panel shows both.
 - **Per-step table** (captioned), one row per charter step: agent, executions (completions), processing time, wait
   before start, the multiple of the charter's expected duration, self-loops, loops and rework claims. Durations are
   shown as median, 90th percentile and sample count. A cell the clock cannot support reads "not measured on a
-  simulated clock".
+  simulated clock". In a store that mixes simulated history with live claims the clock is measured, but a step's
+  processing sample count can be below its executions: the cell then reads "n = k of m runs", a step only simulated
+  claims reached reads "no measured sample", the caption says that only some automated completions have a measured
+  duration, and the processing-time note carries the sentence "Processing time is measured for k of n automated step
+  completions …" from `dwellCaveats`.
 - **Review gate panel:** waits decided, dwell median and 90th percentile, information requests, and claims still
   waiting. Every dwell figure carries the label **queue plus handling**.
 - **Deviation Drivers card:** five targets as plain links (`?target=`): any deviation, sent to human, reviewer
@@ -66,18 +71,29 @@ are used for differences, never for order, because on the injected clock many ev
 - **Open waits are counted, not timed.** A claim still at the gate has no end time; it adds to `gate.open` and to
   nothing else. A gate that was passed without waiting (the straight-through policy decided in the same run) is an
   execution, not a decided wait. A wait that ended in a failure or a reopening is neither decided nor open.
-- **Frozen clock.** On an injected clock that does not move inside a run (the demo, the Proving Cohort, most tests)
-  every automated step records a duration of 0 ms. Printing "0 ms" would present an artefact of the clock as a
-  measurement. When every automated completion has duration 0, the report says `clock: "frozen"` and returns
-  `processing: null` for the automated steps. The time a person took at the gate spans clock moves and is still
-  reported. One non-zero automated duration makes the clock `measured`, and zeros then count as measurements.
+- **Frozen clock, claim by claim.** On an injected clock that does not move inside a run (the demo, the Proving
+  Cohort, most tests) every automated step records a duration of 0 ms. Printing "0 ms" would present an artefact of
+  the clock as a measurement. The rule is applied to each claim on its own: a claim whose automated completions
+  **all** recorded 0 ms ran on a clock that did not move, and its automated durations are left out of the processing
+  figures (not counted as zero). A claim with at least one non-zero automated duration ran on a moving clock, and all
+  of its durations count, its zeros included. When no claim has a measured automated duration the report says
+  `clock: "frozen"` and returns `processing: null` for the automated steps. The time a person took at the gate spans
+  clock moves and is always reported.
+- **Mixed stores.** A store can hold simulated history and live claims at once (a seeded Proving Cohort plus claims
+  submitted afterwards). The report is then `measured`, but `processing.n` counts only the completions of claims
+  whose clock moved, so it can be far below `executions` (*Executions* on the page, *Runs* in the demo), and a step
+  that only simulated claims reached has `processing: null` although it ran. `dwellCaveats` then adds "Processing
+  time is measured for k of n automated step completions …", which the API returns in `caveats`, the demo prints and
+  the page shows under the table. Before this rule a single live claim made the whole store `measured` and the
+  cohort's zeros were reported as a median of 0 ms.
 - **The gate's processing time** covers decisions by a person only: the ledger's duration from the gate opening to
   the decision. A pass decided by the straight-through policy is an execution without a processing sample.
 - **Against charter target.** A step's median processing time divided by `expectedDurationMins` from the charter.
   It is shown only when processing was measured.
 - **Bottleneck.** The step with the largest median wait. For the gate the wait is its dwell (the queue is inside the
   step, after it starts); for every other step it is the wait before start. Ties keep charter order. When every
-  measured wait is zero there is no bottleneck. The `basis` text states which figure was used and over how many
+  step's **median** wait is zero there is no bottleneck, even if some individual waits are long (a 90th percentile or
+  a longest wait above zero does not name a step). The `basis` text states which figure was used and over how many
   samples.
 - **Robustness.** Events of cases the log does not list are ignored; a repeated case id counts once; an activity
   that is not a charter step gets no row (it still counts towards the case's rework); unreadable timestamps and
@@ -136,8 +152,10 @@ support      = "anecdotal" when either side has fewer than 5 claims, otherwise "
   handling. A long dwell does not show whether reviewers are slow or the queue is long.
 - **Anything about a wait that has not ended.** Open waits are counted only. A claim that has been waiting for weeks
   does not move the median until it is decided.
-- **Automated processing time on a simulated clock.** It is not measured, which is different from fast. Even on a
-  real clock, tool and model calls inside a step are not events, so time is not broken down below the step.
+- **Automated processing time on a simulated clock.** It is not measured, which is different from fast. In a store
+  that mixes simulated and live claims it is measured for the live claims only, so its sample count can be far below
+  the step's runs and says nothing about the simulated ones. Even on a real clock, tool and model calls inside a step
+  are not events, so time is not broken down below the step.
 - **Whether a target duration is right.** Expected durations are targets written into the Process Charter by its
   authors, not benchmarks. A multiple of a target compares the run with that intent only.
 - **Real reviewer behaviour, in the Proving Cohort.** Reviewer delays, late reviews, information requests and payout
@@ -167,7 +185,8 @@ support      = "anecdotal" when either side has fewer than 5 claims, otherwise "
 `tests/insights/dwell.test.ts` builds event logs by hand, so it does not depend on how the Trace Register is built:
 nearest-rank medians and 90th percentiles for sample counts from 1 to 70; exact waits and processing times; the wait
 measured from a skip, a failure and a reopening; the frozen-clock rule and its edge cases; self-loop, loop and rework
-counts on a payout-reversal fixture; gate dwell from suspend to complete, across an information loop, for open and
+counts on a payout-reversal fixture; the claim-by-claim frozen-clock rule in a store that mixes simulated and live
+claims, and the caveat that says how many automated completions are measured; gate dwell from suspend to complete, across an information loop, for open and
 failed waits; the bottleneck by median with ties; ordering by `seq` only; hostile activity names, unreadable
 timestamps and invalid durations. One test runs three claims through the real pipeline on a movable clock, and the
 demo section's output is checked line by line, including that it uses the service's clock and writes nothing.
@@ -184,7 +203,9 @@ escaped, and that the card never uses the wording the insight pages avoid for a 
 touched; an unknown or repeated `target` is a 400 before the store is read; no token is needed), pins the evaluation
 time with a faked clock, and renders `/insights/dwell` to static markup over a real store: the captioned table, the
 "queue plus handling" label wherever dwell appears, the unmeasured cells, the scripted notes with a cohort marker,
-and the fallback for an unknown `?target=`.
+and the fallback for an unknown `?target=`. `tests/insights/review-honesty.dwell-table.test.ts` renders the table over a
+mixed store: the "Processing time is measured for k of n" caveat, "n = k of m runs", and no bare dash for a step that
+ran without a measured sample.
 
 ## API
 
@@ -200,8 +221,9 @@ Rows for the endpoint summary:
 Per-step dwell and rework computed from the Trace Register against the active charter. Durations are milliseconds;
 medians and 90th percentiles are nearest-rank. `dwell.gate.dwell` is **queue plus handling**: it runs from the claim
 entering the review queue to the decision, and reviewer pick-up time is not recorded. `processing: null` means not
-measured (`clock: "frozen"`, a simulated clock), which is not zero. `expectedMins` is a charter-authored target, not
-a benchmark. `synthetic` is the share of Proving Cohort claims; `caveats` carries the limits as sentences.
+measured (`clock: "frozen"`, a simulated clock), which is not zero. On a `measured` clock `processing.n` can be below
+`executions` when the store mixes simulated history with live claims, and `caveats` then says how many automated
+completions are measured. `expectedMins` is a charter-authored target, not a benchmark. `synthetic` is the share of Proving Cohort claims; `caveats` carries the limits as sentences.
 
 **200** `{ "charterVersion": string, "cohort": CohortStatus, "synthetic": { hits, n }, "dwell": DwellReport, "caveats": string[] }`,
 where `DwellReport` is `{ clock: "measured" | "frozen", steps: StepDwell[], gate: { decided, open, dwell: DurationStat | null, infoLoops }, rework: { hits, n }, bottleneck: { step, basis } | null }`,

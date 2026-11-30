@@ -13,6 +13,7 @@ import { EmptyState } from "@/components/ui";
 import { computeCharterLayout, GEOMETRY, roundedPath, wrapText, type NodeBox } from "@/components/charter/layout";
 import { stepTallies } from "@/insights/paths";
 import { laneClass } from "@/lib/claims-view";
+import { InsightStyles } from "./InsightStyles";
 
 export interface PathsCanvasProps {
   charter: ProcessCharter;
@@ -87,6 +88,8 @@ function CountPill({ at, text, kind, title }: { at: Point; text: string; kind: F
   return (
     <g className={`pc-count pc-count-${kind}`}>
       <title>{title}</title>
+      {/* An opaque base: the tint on top is translucent in the dark theme, and the arc behind it would strike through the count. */}
+      <rect className="pc-count-base" x={round(at.x - width / 2)} y={round(at.y - 7.5)} width={width} height={15} rx={4} />
       <rect x={round(at.x - width / 2)} y={round(at.y - 7.5)} width={width} height={15} rx={4} />
       <text x={round(at.x)} y={round(at.y + 3.5)} textAnchor="middle">
         {text}
@@ -140,6 +143,7 @@ export function PathsCanvas({ charter, report, order, idPrefix = "paths" }: Path
       <style href="meridian-insights-paths-canvas" precedence="default">
         {PATHS_CANVAS_CSS}
       </style>
+      <InsightStyles />
       <div className="pc-scroll">
         <svg className="pc-svg" viewBox={`0 0 ${layout.width} ${layout.height}`} role="img" aria-labelledby={`${titleId} ${descId}`} preserveAspectRatio="xMinYMin meet">
           <title id={titleId}>{`Directly-follows overlay on ${charter.name} (v${charter.version})`}</title>
@@ -267,7 +271,7 @@ export function PathsCanvas({ charter, report, order, idPrefix = "paths" }: Path
         </ul>
       </figcaption>
 
-      <div className="table-wrap">
+      <div className="table-wrap ins-scroll">
         <table className="table">
           <caption>
             Text equivalent of the diagram: every declared flow and every observed directly-follows pair, with the number of times one completed step was directly followed by the other (skipped steps
@@ -330,6 +334,7 @@ const PATHS_CANVAS_CSS = `
 .pc-node-label { fill: var(--text); font-size: 12px; font-weight: 650; }
 .pc-node-meta { fill: var(--text-muted); font-size: 10px; font-weight: 550; font-variant-numeric: tabular-nums; }
 .pc-count rect { fill: var(--panel); stroke-width: 1; }
+.pc-count rect.pc-count-base { fill: var(--panel); stroke: none; }
 .pc-count text { font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pc-count-taken rect { stroke: var(--accent); }
 .pc-count-taken text { fill: var(--accent); }

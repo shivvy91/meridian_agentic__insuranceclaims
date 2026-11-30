@@ -10,8 +10,22 @@
  *                     characters once widened: `quote_not_found`.
  *   2. Safe text      the statement is 1–300 characters and passes `screenModelText` (no markup, links, hidden
  *                     characters, payment or credential language, echoed instructions): otherwise `unsafe_text`.
- *   3. Numbers        every number in the statement (digits with any magnitude letter attached, such as "2,500k",
- *                     and number words from "two" up) must also be in the quotation: otherwise `ungrounded_number`.
+ *   3. Numbers        every number in the statement must also be in the quotation: otherwise `ungrounded_number`.
+ *                     A number is a digit run with its separators, any exponent ("5e5") and any magnitude suffix
+ *                     written after it ("2,500k", "5 mil", "$5 M"), or a number word: cardinals from "two" up,
+ *                     "zero", ordinals from "third" up, magnitudes ("million", "grand") and multipliers ("twice",
+ *                     "double", "half"). Invisible characters are removed first, so a zero-width space inside
+ *                     "2500" does not make it "2" and "500". Not covered: "one", "first" and "second" (ordinary
+ *                     words far more often than quantities), and a statement that moves a grounded number to a
+ *                     different unit or role. A person reads the quotation before anything is accepted.
+ *   3b. Citations     the statement becomes the wording of a control, so it may name a law, a regulation, a
+ *                     regulator or a numbered provision only if its quotation names one of the same kind: otherwise
+ *                     `unsafe_text` (and a note on the run says how many). The marks are a section sign, a provision
+ *                     word followed by its number ("Section 6", "Article IV"), the words statute, regulation, law,
+ *                     legal, ordinance, directive, court, federal, a short list of named bodies and acts (NAIC, MDL,
+ *                     U.S.C., C.F.R., HIPAA, …) and a capitalised "Act" or "Code" inside a sentence. Not covered: an
+ *                     authority named with none of these marks, and a statement that keeps the kind of citation and
+ *                     changes which one (the number guard covers its digits).
  *   4. Step           a control must name a step of the charter: otherwise `invalid_step`.
  *   5. Duplicates     a finding of the same kind and step with the same passage or near-identical wording as one
  *                     already kept: `duplicate_in_run`.
@@ -52,7 +66,10 @@ const CONTROL_KINDS: readonly ControlKind[] = ["precondition", "sla", "four_eyes
 
 /** Characters a reader cannot see; removed before matching (the prompt fence removes them too). */
 const INVISIBLE_RE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u;
+const INVISIBLE_ALL_RE = new RegExp(INVISIBLE_RE.source, "gu");
 const SPACE_RE = /[\s\u0000-\u001F\u007F-\u009F]/u;
+/** A combining mark, or a Hangul vowel or final consonant jamo: it can compose with the character before it. */
+const COMPOSES_WITH_PREVIOUS_RE = /[\p{M}\u1160-\u11ff\ud7b0-\ud7ff]/u;
 
 interface Folded {
   text: string;
@@ -64,6 +81,10 @@ interface Folded {
 /**
  * Whitespace runs become one space, invisible characters are dropped, each character is NFKC-folded (the prompt
  * shows the model NFKC text) and the fence's "‹" reads as "<". Everything else, including letter case, must match.
+ *
+ * A "character" here is a base code point with the combining marks (or conjoining Hangul jamo) that follow it: the
+ * prompt composes "e" + U+0301 into "é", so the two must fold to the same text, and a span must never end between a
+ * letter and its accent. Every folded character maps back to the whole cluster it came from.
  */
 function fold(s: string): Folded {
   let text = "";
@@ -83,13 +104,21 @@ function fold(s: string): Folded {
         to.push(i);
         gapAt = -1;
       }
-      for (const out of ch.normalize("NFKC").replace(/‹/g, "<")) {
-        for (let k = 0; k < out.length; k++) {
-          text += out[k];
-          from.push(i);
-          to.push(next);
-        }
+      // Take the marks that compose with this character along with it.
+      let end = next;
+      while (end < s.length) {
+        const mark = String.fromCodePoint(s.codePointAt(end) ?? 0);
+        if (!COMPOSES_WITH_PREVIOUS_RE.test(mark)) break;
+        end += mark.length;
       }
+      const folded = s.slice(i, end).normalize("NFKC").replace(/‹/g, "<");
+      for (let k = 0; k < folded.length; k++) {
+        text += folded[k];
+        from.push(i);
+        to.push(end);
+      }
+      i = end;
+      continue;
     }
     i = next;
   }
@@ -127,22 +156,42 @@ function widenToSentences(span: { start: number; end: number }, sentences: reado
 /* ───────────────────────────── Numbers ───────────────────────────── */
 
 /**
- * A digit run with its separators, plus a magnitude letter written straight after it: "2,500k" and "3bn" are not
- * the numbers "2,500" and "3". The letter counts only when nothing alphanumeric follows it ("15mm", not "15min").
+ * A digit run with its separators, plus what can be written after it to change its size: an exponent ("5e5") or a
+ * magnitude suffix ("2,500k", "3bn", "5 mil"). "2,500k" is not the number "2,500". An attached suffix counts only when
+ * nothing alphanumeric follows it ("15mm", not "15min"). After a space, "bn", "mn" and "mil" always count; a single
+ * letter or "mm" counts only on an amount written with a currency sign ("$5 M"), because "15 m" is a length.
  */
-const NUMBER_RE = /\p{Nd}+(?:[.,]\p{Nd}+)*(?:(?:mm|bn|[kmb])(?![\p{L}\p{Nd}]))?/giu;
+const DIGITS = String.raw`\p{Nd}+(?:[.,]\p{Nd}+)*`;
+const WORD_END = String.raw`(?![\p{L}\p{Nd}])`;
+const NUMBER_RE = new RegExp(
+  String.raw`(?<=[$€£¥][ \t]?)${DIGITS}[ \t](?:mm|[kmb])${WORD_END}` +
+    String.raw`|${DIGITS}(?:e[+-]?\p{Nd}+${WORD_END}|(?:mm|[kmb])${WORD_END}|[ \t]?(?:bn|mn|mil)${WORD_END})?`,
+  "giu",
+);
 const NUMBER_WORDS = new Set([
-  "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+  "zero", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
   "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion", "trillion", "dozen",
+  "hundreds", "thousands", "millions", "billions", "trillions", "dozens", "grand", "lakh", "lakhs", "crore", "crores",
+  // Ordinals from "third" up ("first" and "second" are left out with "one": they are ordinary words far more often).
+  "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth",
+  "nineteenth", "twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth", "seventieth", "eightieth", "ninetieth", "hundredth", "thousandth", "millionth", "billionth",
+  // Multipliers: "twice the limit" asserts a quantity the quotation must also state.
+  "twice", "thrice", "double", "triple", "half",
 ]);
 
 /**
- * Numbers in a text as comparable tokens: "2,500" and "2500" are one number; "15" is not part of "150"; "2,500k" is
- * its own token ("2500k"), so a magnitude letter cannot ride on digits the quotation does contain.
+ * Numbers in a text as comparable tokens: "2,500" and "2500" are one number; "15" is not part of "150"; "2,500k" and
+ * "5e5" are their own tokens ("2500k", "5e5"), so a magnitude cannot ride on digits the quotation does contain.
+ * Characters a reader cannot see are removed first: a zero-width space inside "2500" must not make it "2" and "500".
  */
 export function numbersIn(s: string): string[] {
-  const flat = (typeof s === "string" ? s : "").normalize("NFKC");
-  const digits = (flat.match(NUMBER_RE) ?? []).map((n) => n.replace(/,(?=\p{Nd}{3}(?!\p{Nd}))/gu, "").toLowerCase());
+  const flat = (typeof s === "string" ? s : "").replace(INVISIBLE_ALL_RE, "").normalize("NFKC");
+  const digits = (flat.match(NUMBER_RE) ?? []).map((n) =>
+    n
+      .replace(/,(?=\p{Nd}{3}(?!\p{Nd}))/gu, "")
+      .replace(/\s/g, "")
+      .toLowerCase(),
+  );
   const words = (flat.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => NUMBER_WORDS.has(w));
   return [...digits, ...words];
 }
@@ -151,6 +200,64 @@ export function numbersIn(s: string): string[] {
 export function ungroundedNumbers(statement: string, quote: string): string[] {
   const grounded = new Set(numbersIn(quote));
   return [...new Set(numbersIn(statement))].filter((n) => !grounded.has(n));
+}
+
+/* ───────────────────────────── Citations ───────────────────────────── */
+
+/** A provision word counts only with its number after it: "Section 6", "Art. IV", "Rule 12(b)"; not "takes part in". */
+const PROVISION_RE = /\b(subsections?|sections?|sect?|articles?|art|chapters?|titles?|parts?|rules?|clauses?|paragraphs?|para)\b\.?\s*(\p{Nd}|[IVXLCDM]+\b|\([A-Za-z0-9]{1,4}\))/giu;
+const PROVISION_KIND: Readonly<Record<string, string>> = { sub: "section", sec: "section", art: "article", cha: "chapter", tit: "title", par: "part", rul: "rule", cla: "clause" };
+const provisionKind = (word: string): string => (/^para/i.test(word) ? "paragraph" : (PROVISION_KIND[word.slice(0, 3).toLowerCase()] ?? word.toLowerCase()));
+
+/** The marks of a named authority. Each is a kind, not a name: the quotation must carry the same kind. */
+const AUTHORITY_RES: readonly (readonly [string, RegExp])[] = [
+  ["section", /[§¶]/u],
+  ["statute", /\bstatut\w*/i],
+  ["regulation", /\bregulat\w*/i],
+  ["law", /\b(?:un)?law(?:s|ful|fully)?\b|\blegislat\w*/i],
+  ["legal", /\b(?:il)?legal(?:ly|ity)?\b/i],
+  ["ordinance", /\bordinances?\b/i],
+  ["directive", /\bdirectives?\b/i],
+  ["court", /\bcourts?\b|\bjudicial\b|\bcase\s+law\b/i],
+  ["federal", /\bfederal(?:ly)?\b/i],
+  ["insurance_department", /\bcommissioners?\b|\bdepartment\s+of\s+insurance\b/i],
+  ["naic", /\bNAIC\b/i],
+  ["mdl", /\bMDL\b/i],
+  ["usc", /\bU\.?\s?S\.?\s?C\b/],
+  ["cfr", /\bC\.?\s?F\.?\s?R\b/],
+  ["hipaa", /\bHIPAA\b/i],
+  ["gdpr", /\bGDPR\b/i],
+  ["erisa", /\bERISA\b/i],
+  ["ccpa", /\bCCPA\b/i],
+  ["glba", /\bGLBA\b/i],
+  ["fcra", /\bFCRA\b/i],
+  ["ofac", /\bOFAC\b/i],
+  ["finra", /\bFINRA\b/i],
+  // Capitalised inside a sentence ("the Claims Act", "Ins. Code"); the verb "act" and a reason "code" are not.
+  ["act", /(?<=\S\s+)Act\b/],
+  ["code", /(?<=\S\s+)Code\b/],
+];
+
+/** The kinds of legal citation a text carries ("section", "statute", "act", …), for comparison with another text. */
+export function citationsIn(s: string): string[] {
+  const flat = (typeof s === "string" ? s : "").replace(INVISIBLE_ALL_RE, "").normalize("NFKC");
+  const kinds = new Set<string>();
+  for (const m of flat.matchAll(PROVISION_RE)) {
+    // A Roman numeral is written in capitals: "part I", but not the "i" of "part is" (the pattern is case-blind).
+    if (/^\p{L}/u.test(m[2]) && m[2] !== m[2].toUpperCase()) continue;
+    kinds.add(provisionKind(m[1]));
+  }
+  for (const [kind, re] of AUTHORITY_RES) if (re.test(flat)) kinds.add(kind);
+  return [...kinds];
+}
+
+/**
+ * The kinds of citation a statement carries that its quotation does not. The statement becomes the wording of a
+ * control, and a control must not say "the statute requires" when the document only said "the desk must".
+ */
+export function ungroundedCitations(statement: string, quote: string): string[] {
+  const grounded = new Set(citationsIn(quote));
+  return citationsIn(statement).filter((kind) => !grounded.has(kind));
 }
 
 /* ───────────────────────────── Similarity ───────────────────────────── */
@@ -323,6 +430,7 @@ export function verifyDraft(input: VerifyInput): VerifyResult {
   const notes: string[] = [];
   const kept: (SourceFinding & { tokens: Set<string> })[] = [];
   let malformed = 0;
+  let inventedAuthorities = 0;
 
   const entries = entriesOf(input.raw);
   if (!entries) notes.push("The drafted output was not a list of findings; nothing was kept.");
@@ -349,6 +457,12 @@ export function verifyDraft(input: VerifyInput): VerifyResult {
 
     // 3. Code owns the numbers: a statement cannot assert a number its quotation does not contain.
     if (ungroundedNumbers(statement, quote).length > 0) return reject("ungrounded_number");
+
+    // 3b. Regulatory statements must be sourced: no law, regulation or section the quotation does not name.
+    if (ungroundedCitations(statement, quote).length > 0) {
+      inventedAuthorities++;
+      return reject("unsafe_text");
+    }
 
     // 4. Step: a control must sit on a step of this charter; other findings may be about no step.
     const step = steps.has(entry.step) ? (entry.step as StepId) : null;
@@ -378,6 +492,11 @@ export function verifyDraft(input: VerifyInput): VerifyResult {
   });
 
   if (malformed > 0) notes.push(`${plural(malformed, "entry", "entries")} in the drafted output ${malformed === 1 ? "was" : "were"} not a finding and ${malformed === 1 ? "was" : "were"} ignored.`);
+  if (inventedAuthorities > 0) {
+    notes.push(
+      `${plural(inventedAuthorities, "statement", "statements")} named a law, a regulation or a section that the quotation does not name and ${inventedAuthorities === 1 ? "was" : "were"} rejected (counted as unsafe text).`,
+    );
+  }
   if ((entries?.length ?? 0) > MAX_EXAMINED) notes.push(`Only the first ${MAX_EXAMINED} drafted entries were examined; the rest are counted as over limit.`);
   const uncitedDeadlines = kept.filter((f) => f.kind === "control" && f.controlKind === "sla" && f.status === "new" && !f.regulatoryRef).length;
   if (uncitedDeadlines > 0) {

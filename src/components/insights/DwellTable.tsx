@@ -10,8 +10,9 @@ import type { ReactElement } from "react";
 import { durationHeat, heatStyle } from "@/components/charter/governance-view";
 import { EmptyState, KpiTile } from "@/components/ui";
 import type { DurationStat, DwellReport, ProcessCharter, StepDwell } from "@/core/types";
-import { expectedRatio, formatSpan, GATE_STEP } from "@/insights/dwell";
+import { dwellCaveats, expectedRatio, formatSpan, GATE_STEP } from "@/insights/dwell";
 import { ShareText } from "./frame";
+import { InsightStyles } from "./InsightStyles";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -20,9 +21,12 @@ const P90_MIN_SAMPLES = 10;
 
 export function DwellStyles(): ReactElement {
   return (
-    <style href="meridian-insights-dwell" precedence="default">
-      {DWELL_CSS}
-    </style>
+    <>
+      <InsightStyles />
+      <style href="meridian-insights-dwell" precedence="default">
+        {DWELL_CSS}
+      </style>
+    </>
   );
 }
 
@@ -32,17 +36,30 @@ function agentLabel(agent: StepDwell["agent"], agentNames: Readonly<Record<strin
   return typeof name === "string" && name.trim() !== "" ? name : agent;
 }
 
-function StatCell({ stat, note }: { stat: DurationStat; note?: string }): ReactElement {
+function StatCell({ stat, note, runs }: { stat: DurationStat; note?: string; runs?: number }): ReactElement {
   return (
     <>
       <span className="tabular">{formatSpan(stat.medianMs)}</span>
       <span className="dw-sub">
         p90 {formatSpan(stat.p90Ms)} · n = {stat.n}
+        {runs !== undefined && runs > stat.n ? ` of ${runs} runs` : ""}
       </span>
       {note && <span className="dw-sub">{note}</span>}
     </>
   );
 }
+
+/**
+ * The mixed-store caveat from `dwellCaveats`: on a measured clock, how many automated completions the processing
+ * figures rest on, when that is fewer than all of them (simulated history next to live claims). Undefined otherwise.
+ */
+function partialProcessingCaveat(report: DwellReport): string | undefined {
+  if (report.clock === "frozen") return undefined;
+  return dwellCaveats(report).find((c) => c.startsWith("Processing time is measured for"));
+}
+
+/** An automated step that completed but has no measured processing sample (frozen claims or no recorded duration). */
+const unmeasured = (s: StepDwell): boolean => s.agent !== "human" && s.executions > 0 && s.processing === null;
 
 /** "2.0× target", or "under 0.1× target" for a median far below it. */
 function ratioText(ratio: number): string {
@@ -66,17 +83,18 @@ export function DwellTable({ report, charter, agentNames, synthetic }: DwellTabl
   }
   const labelOf = new Map(charter.nodes.map((n) => [n.id as string, n.label]));
   const frozen = report.clock === "frozen";
+  const partial = partialProcessingCaveat(report);
 
   return (
     <div className="stack-sm">
       <DwellStyles />
-      <div className="table-wrap">
+      <div className="table-wrap ins-scroll">
         <table className="table dw-table">
           <caption>
             Dwell and rework per step over {plural(cases, "claim")}, against charter v{charter.version}. Durations are nearest-rank medians with the 90th percentile and the sample count beneath.{" "}
             {frozen
               ? "Clock: simulated. Time does not move inside a run, so automated processing time is not measured."
-              : "Clock: measured. Processing times are the durations the ledger recorded."}
+              : `Clock: measured. Processing times are the durations the ledger recorded.${partial ? " Only some automated completions have a measured duration, so a step's sample count can be below its executions (see the note on processing time)." : ""}`}
           </caption>
           <thead>
             <tr>
@@ -119,16 +137,21 @@ export function DwellTable({ report, charter, agentNames, synthetic }: DwellTabl
                   <td className="num">{s.executions}</td>
                   <td className="num">
                     {s.processing ? (
-                      <StatCell stat={s.processing} note={s.agent === "human" ? "queue plus handling" : undefined} />
-                    ) : frozen && s.agent !== "human" && s.executions > 0 ? (
+                      <StatCell stat={s.processing} note={s.agent === "human" ? "queue plus handling" : undefined} runs={s.agent === "human" ? undefined : s.executions} />
+                    ) : frozen && unmeasured(s) ? (
                       <span className="dw-unmeasured">not measured on a simulated clock</span>
+                    ) : unmeasured(s) ? (
+                      <>
+                        <span className="dw-unmeasured">no measured sample</span>
+                        <span className="dw-sub">{s.executions} {s.executions === 1 ? "run" : "runs"} left out, not counted as zero</span>
+                      </>
                     ) : (
                       <span className="muted">—</span>
                     )}
                   </td>
                   <td className="num">{s.waitBefore ? <StatCell stat={s.waitBefore} /> : <span className="muted">—</span>}</td>
                   <td className="num dw-ratio" style={heatStyle(heat)}>
-                    {ratio === null ? <span className="muted">{frozen && s.agent !== "human" && s.executions > 0 ? "not measured" : "—"}</span> : <span className="tabular">{ratioText(ratio)}</span>}
+                    {ratio === null ? <span className="muted">{frozen && unmeasured(s) ? "not measured" : "—"}</span> : <span className="tabular">{ratioText(ratio)}</span>}
                     <span className="dw-sub">target {formatSpan(s.expectedMins * 60_000)}</span>
                   </td>
                   <td className="num">{s.selfLoops}</td>
@@ -156,7 +179,7 @@ export function DwellTable({ report, charter, agentNames, synthetic }: DwellTabl
           <strong>Processing time</strong> is the duration the ledger recorded when the step completed.{" "}
           {frozen
             ? "On this simulated clock time does not move inside a run, so every automated step recorded 0 ms. That is an artefact of the clock and is shown as not measured, never as zero."
-            : "Tool and model calls inside a step are not separate events, so the time is not broken down further."}{" "}
+            : `${partial ? `${partial} ` : ""}Tool and model calls inside a step are not separate events, so the time is not broken down further.`}{" "}
           For the review gate it is the time from the gate opening to a person&rsquo;s decision: queue plus handling.
         </li>
         <li>
@@ -254,8 +277,8 @@ export function BottleneckCallout({ report, charter }: BottleneckCalloutProps): 
   if (!bottleneck) {
     return (
       <div className="callout" role="note">
-        <p className="callout-title">No waiting time measured</p>
-        <p>Every wait in the Trace Register is zero or has no end yet, so no step stands out. Claims still waiting at the review gate are counted in the gate panel, not timed.</p>
+        <p className="callout-title">No step stands out</p>
+        <p>Every step&apos;s median wait is zero, so no step stands out. Individual waits can still be long: the gate panel shows the 90th percentile and the longest decided wait. Claims still waiting at the review gate are counted there, not timed.</p>
       </div>
     );
   }
@@ -279,6 +302,10 @@ const DWELL_CSS = `
 .dw-sub { display: block; color: var(--text-muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .dw-unmeasured { color: var(--text-muted); font-style: italic; }
 .dw-flag { color: var(--warning-fg); font-weight: 600; }
+.dw-ratio .dw-sub { color: var(--text); }
+.dw-table tbody tr:nth-child(even) th { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
+.dw-table tbody tr:hover th { background: var(--accent-soft); }
+.dw-table tbody tr:last-child th { border-bottom: 0; }
 .dw-notes { margin: 0; padding-left: 18px; color: var(--text-muted); font-size: 0.8125rem; line-height: 1.5; display: grid; gap: 4px; max-width: 110ch; }
 .dw-notes strong { color: var(--text); font-weight: 600; }
 `;

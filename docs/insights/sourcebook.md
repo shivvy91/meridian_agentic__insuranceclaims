@@ -146,7 +146,8 @@ in this order and counted under the **first** check it fails:
 |---|---|---|---|
 | 1 | **Grounding** | The quotation must occur in the stored text (whitespace-insensitive, otherwise exact, including letter case) and be at least 8 characters of it. It is then **widened to the whole sentence or sentences it falls in**, and what is stored is the document's own characters with their `start` and `end` offsets, so `text.slice(start, end) === quote` always holds. A widened quotation over 600 characters is refused: a quotation is a passage, not the document. | `quote_not_found` |
 | 2 | **Safe text** | The statement is 1–300 characters and passes `screenModelText` with no allowed domains: no markup, no links or email addresses, no hidden or control characters, no payment-redirect or credential language, no echoed instructions. | `unsafe_text` |
-| 3 | **Code owns the numbers** | Every number in the statement must also be in the quotation. Numbers are compared whole (`2,500` equals `2500`; `15` is not part of `150`), after Unicode folding. A magnitude letter written straight after the digits is part of the number (`2,500k`, `3M` and `1bn` are not `2,500`, `3` and `1`), and number words from *two* upward count as numbers. | `ungrounded_number` |
+| 3 | **Code owns the numbers** | Every number in the statement must also be in the quotation. Numbers are compared whole (`2,500` equals `2500`; `15` is not part of `150`), after Unicode folding and with invisible characters removed (a zero-width space inside `2500` does not split it). An exponent or a magnitude suffix is part of the number (`5e5`, `2,500k`, `3bn` and `5 mil` are not `5`, `2,500`, `3` and `5`; a single letter after a space counts only on an amount with a currency sign, as in `$5 M`). Number words count too: cardinals from *two* upward, *zero*, ordinals from *third* upward, magnitudes (*million*, *grand*) and multipliers (*twice*, *double*, *half*). | `ungrounded_number` |
+| 3b | **Citations are sourced** | The statement becomes the wording of a control, so it may name a law, a regulation, a regulator or a numbered provision only if its quotation names one of the same kind. The marks are a section sign, a provision word with its number (*Section 6*, *Article IV*), the words *statute*, *regulation*, *law*, *legal*, *ordinance*, *directive*, *court*, *federal*, a short list of named bodies and acts (NAIC, MDL, U.S.C., C.F.R., HIPAA, …) and a capitalised *Act* or *Code* inside a sentence. A note on the run says how many entries this rule rejected. | `unsafe_text` |
 | 4 | **Step** | A `control` must name a step of the active charter. Exception paths and open questions may be about no step (`step: null`). | `invalid_step` |
 | 5 | **Duplicates in the run** | Same kind and step as a finding already kept, and either the same passage or statements with token-set Jaccard ≥ 0.8. | `duplicate_in_run` |
 | 6 | **Bounds** | At most 25 findings are kept. Entries beyond the 200th are not examined at all. | `over_limit` |
@@ -283,10 +284,13 @@ With the rule-based extractor and the default charter they produce, between them
 - **The injection flag is a heuristic.** It is tuned for claimant narratives. A legitimate procedure document that
   discusses routing can be flagged; a carefully worded hostile one may not be. The flag is advice to the reader. The
   protection is structural: a finding can only become a declared control.
-- **The number guard is literal.** It compares digit sequences (with a magnitude letter attached to them) and number
-  words from *two* upward. It does not understand units, ranges, percent signs or the word "one", and it does not
-  check that a number means the same thing in the statement as in the sentence: "within 15 days" and "15 reviewers"
-  carry the same number. A quotation can also cover more than one sentence (up to 600 characters), so a number from
+- **The number guard is literal.** It compares digit sequences (with an exponent or magnitude suffix attached) and
+  the number words listed above. It does not understand units, ranges or percent signs, it leaves out "one", "first"
+  and "second" (ordinary words far more often than quantities), and it does not check that a number means the same
+  thing in the statement as in the sentence: "within 15 days" and "15 reviewers" carry the same number.
+- **The citation guard reads marks, not meaning.** An authority named with none of the marks above passes, and a
+  statement that keeps the kind of citation but changes which one (another section of the same regulation) is caught
+  only through its digits, by the number guard. A quotation can also cover more than one sentence (up to 600 characters), so a number from
   one sentence can turn up in a statement about the sentence next to it. The quotation is shown in full for that
   reason.
 - **A registry reference can be missing where a person would see one.** The reference is attached by pattern, and
@@ -378,21 +382,24 @@ Rows for the endpoint summary:
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| GET | [`/api/sourcebook/sources`](#get-apisourcebooksources) | open | Source documents, oldest first (metadata; text on request) |
+| GET | [`/api/sourcebook/sources`](#get-apisourcebooksources) | open (admin with `?include=text`) | Source documents, oldest first (metadata; the text only for an admin) |
 | POST | [`/api/sourcebook/sources`](#post-apisourcebooksources) | admin | Add a pasted document |
 | POST | [`/api/sourcebook/samples`](#post-apisourcebooksamples) | admin | Add the two shipped synthetic sample documents (idempotent) |
 | POST | [`/api/sourcebook/sources/[id]/draft`](#post-apisourcebooksourcesiddraft) | admin | Draft findings from one document and record the run |
-| GET | [`/api/sourcebook/drafts`](#get-apisourcebookdrafts) | open | Drafting runs, newest first, optionally for one source |
+| GET | [`/api/sourcebook/drafts`](#get-apisourcebookdrafts) | open (admin with `?include=text`) | Drafting runs, newest first, optionally for one source; quotations and statements only for an admin |
 | POST | [`/api/sourcebook/drafts/[id]/findings/[findingId]/file`](#post-apisourcebookdraftsidfindingsfindingidfile) | admin | File one verified control finding as a proposed amendment |
 
 ### GET /api/sourcebook/sources
 
-Source documents, oldest first (by `SRC` number). The text is left out unless asked for.
+Source documents, oldest first (by `SRC` number). The text is left out unless asked for, and asking for it needs
+the admin guard: a pasted document is somebody's internal memo or interview notes.
 
-**Query:** `include=text` (optional). Any other value is 400.
+**Query:** `include=text` (optional; admin only). Any other value is 400, decided before the guard and the store.
 
 **200** `{ "count": number, "sources": SourceSummary[] }`, where `SourceSummary` is
 `{ id, title, kind, chars, sha256, addedBy, addedAt, synthetic }`. With `?include=text` each entry also has `text`.
+**Errors:** 400 (an `include` other than `text`) · admin-guard errors (401 / 403) for `?include=text` without the
+token or from another site.
 
 ```bash
 curl -s "$BASE/api/sourcebook/sources" | jq '.sources[] | {id, title, kind, chars, sha: .sha256[0:12], synthetic}'
@@ -464,9 +471,14 @@ curl -s -X POST "$BASE/api/sourcebook/sources/SRC-001/draft" \
 Drafting runs, newest first (by `DRF` number).
 
 **Query:** `sourceId` (optional, at most 64 characters): only the runs of that source. An unknown source gives an
-empty list.
+empty list. `include=text` (optional; admin only): return the findings whole. Any other `include` is 400, decided
+before the guard and the store.
 
-**200** `{ "count": number, "runs": DraftingRun[] }`
+**200** `{ "count": number, "runs": DraftingRunSummary[] }`. By default a finding carries its id, kind, step, offsets,
+status, control kind, `coveredBy`, `amendmentId` and `regulatoryRef`, and neither its `quote` nor its `statement`: a
+quotation is a passage of the pasted document word for word, so a run with its findings is most of the document.
+With `?include=text` (admin) the runs are `DraftingRun[]`, findings whole. **Errors:** 400 (`sourceId` too long, an
+`include` other than `text`) · admin-guard errors for `?include=text`.
 
 ```bash
 curl -s "$BASE/api/sourcebook/drafts?sourceId=SRC-001" | jq '.runs[0].findings[] | {id, kind, step, status, coveredBy, amendmentId}'

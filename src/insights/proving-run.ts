@@ -297,6 +297,11 @@ export function computeProvingRun(input: ProvingInput): ProvingOutcome {
   let afterHits = 0;
   let synthetic = 0;
   let modelGraded = 0;
+  // How the replayed claims were routed under the charter version of their own grade, which is what the rest of the
+  // system counts as "straight-through". It differs from "before" for claims graded under an older version.
+  let gradedStraightThrough = 0;
+  let gatedSince = 0;
+  let passedSince = 0;
   const flips: ProvingFlip[] = [];
   const replayedBefore = new Map<string, boolean>();
 
@@ -313,6 +318,7 @@ export function computeProvingRun(input: ProvingInput): ProvingOutcome {
     }
     let policy: Pick<Policy, "holderEmail"> | undefined;
     let reproduced: GradeReport["routing"];
+    let then: ReturnType<typeof routeUnder>;
     let was: ReturnType<typeof routeUnder>;
     let would: ReturnType<typeof routeUnder>;
     try {
@@ -320,11 +326,14 @@ export function computeProvingRun(input: ProvingInput): ProvingOutcome {
       policy = number ? policies.get(normalizePolicyNumber(number)) : undefined;
       // (1) Reproduction check under the claim's own charter version.
       const payee = policy ? { holderEmail: policy.holderEmail } : {};
-      reproduced = routeForDecision(claim, effectiveRouting(operator, own), grade.overallScore, grade.deviations, grade.charterVersion, payee);
+      const ownRouting = effectiveRouting(operator, own);
+      reproduced = routeForDecision(claim, ownRouting, grade.overallScore, grade.deviations, grade.charterVersion, payee);
       if (reproduced.decision !== grade.routing.decision || !sameReasons(reproduced.reasons, grade.routing.reasons)) {
         baselineMismatch += 1;
         continue;
       }
+      // What the pipeline did with the claim under its own version (only used to explain "before"; see the notes).
+      then = routeUnder(claim, ownRouting, grade, grade.charterVersion, policy);
       // (2) Before: today's rules. (3) After: the hypothetical charter.
       was = routeUnder(claim, before, grade, active.version, policy);
       would = routeUnder(claim, after, grade, hypothetical.version, policy);
@@ -339,6 +348,9 @@ export function computeProvingRun(input: ProvingInput): ProvingOutcome {
     if (isSyntheticClaim(claim)) synthetic += 1;
     if (grade.mode === "llm") modelGraded += 1;
     replayedBefore.set(claim.id, was.straightThrough);
+    if (then.straightThrough) gradedStraightThrough += 1;
+    if (then.straightThrough && !was.straightThrough) gatedSince += 1;
+    if (!then.straightThrough && was.straightThrough) passedSince += 1;
     if (was.straightThrough) beforeHits += 1;
     if (would.straightThrough) afterHits += 1;
     if (was.straightThrough && !would.straightThrough) {
@@ -375,6 +387,30 @@ export function computeProvingRun(input: ProvingInput): ProvingOutcome {
       unreadable > 0 ? `${unreadable} whose stored file the routing rules could not read` : "",
     ].filter(Boolean);
     notes.push(`${plural(notReplayable, "claim")} could not be replayed (${parts.join(", ")}).`);
+  }
+  if (gatedSince > 0 || passedSince > 0) {
+    // "Before" is a replay under the routing in force now, not a count of what happened. Claims graded under an
+    // earlier charter version can sit on the other side of today's thresholds, so the two numbers differ; say so,
+    // or this run appears to contradict every view that counts the claims that actually went straight through.
+    const one = (n: number) => n === 1;
+    const parts: string[] = [];
+    if (gatedSince > 0) {
+      parts.push(
+        `${plural(gatedSince, "replayed claim")} went straight through under the charter version ${one(gatedSince) ? "it was" : "they were"} graded under, but the routing in force under charter v${active.version} already sends ${one(gatedSince) ? "it" : "them"} to a person: ${one(gatedSince) ? "it counts" : "they count"} as routed to a person before and after.`,
+      );
+    }
+    if (passedSince > 0) {
+      parts.push(
+        `${plural(passedSince, "replayed claim")} waited for a person under the charter version ${one(passedSince) ? "it was" : "they were"} graded under, but the routing in force under charter v${active.version} would pass ${one(passedSince) ? "it" : "them"} straight through: ${one(passedSince) ? "it counts" : "they count"} as straight-through before.`,
+      );
+    }
+    const graded = `the ${gradedStraightThrough} that ${one(gradedStraightThrough) ? "was" : "were"} straight-through when graded`;
+    parts.push(
+      beforeHits === gradedStraightThrough
+        ? `So "before" (${beforeHits}) equals ${graded}, but they are not the same claims.`
+        : `So "before" (${beforeHits}) is ${beforeHits < gradedStraightThrough ? "lower" : "higher"} than ${graded}.`,
+    );
+    notes.push(parts.join(" "));
   }
   if (replayed > 0 && flips.length === 0) {
     notes.push(

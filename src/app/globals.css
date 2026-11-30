@@ -2149,6 +2149,13 @@ time {
   width: 2px;
 }
 
+/* Links inside running text are underlined, so they are not told apart by colour alone */
+:where(p, li, dd, .callout, .page-subtitle, .card-subtitle) a:not(.btn):not(.pill) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .btn {
     transition: none;

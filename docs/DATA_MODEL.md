@@ -14,29 +14,56 @@ Contents:
 6. [SLA clock lifecycle](#6-sla-clock-lifecycle)
 7. [Salesforce FSC object mapping](#7-salesforce-fsc-object-mapping)
 8. [Governance records](#8-governance-records)
+9. [Process insights and Sourcebook records](#9-process-insights-and-sourcebook-records)
 
 ---
 
 ## 1. Storage: collections
 
-All state lives in one `Database` ([`src/core/db.ts`](../src/core/db.ts)). It has 11 named collections, each persisted as
-`<MERIDIAN_DATA_DIR>/<name>.json`. The store is temporary; the production path is in [ADR 0012](adr/0012-nextjs-vercel-cron-json-store.md).
+All state lives in one `Database` ([`src/core/db.ts`](../src/core/db.ts)). It has 14 named collections (`CollectionName`), each
+persisted as `<MERIDIAN_DATA_DIR>/<name>.json`. `reset()` wipes every one of them, counters included; the list it iterates is a
+`Record<CollectionName, true>`, so a new collection cannot be left out. The store is temporary; the production path is in
+[ADR 0012](adr/0012-nextjs-vercel-cron-json-store.md).
 
 | Collection | Document type | Written by |
 |---|---|---|
 | `claims` | `ClaimRecord` | Orchestrator (after every step), HITL, SLA sweep, payout webhook |
 | `audit` | `AuditEvent` | The ledger only (`createLedger`), append-only |
-| `decisions` | `CalibrationEntry` | Assayer (`recordHumanDecision`) |
-| `proposals` | `CharterAmendment` | Assayer (created or merged on a human correction; resolved by a governance reviewer) |
-| `maps` | `{ id: "active" \| "version:<semver>", map: ProcessCharter }` | Assayer (`getActiveCharter` seeds it; `resolveAmendment` publishes) |
+| `calibrations` | `CalibrationEntry` | Assayer (`recordHumanDecision`) |
+| `amendments` | `CharterAmendment` | Assayer (created or merged on a human correction; resolved by a governance reviewer); Proving Run actions (`proposeThresholdAmendment`); Sourcebook (`fileFinding`) |
+| `charters` | `{ id: "active" \| "version:<semver>", charter: ProcessCharter }` | Assayer (`getActiveCharter` seeds it; `resolveAmendment` publishes) |
+| `proving_runs` | `ProvingRun` | Proving Run actions (`runProvingRun`) |
+| `sources` | `SourceDocument` | Sourcebook (`addSource`, `loadSampleSources`) |
+| `drafting_runs` | `DraftingRun` | Sourcebook (`draftFromSource`; `fileFinding` marks a finding `filed`) |
 | `sf_records` | `CrmRecord` | Mock Salesforce FSC org |
 | `stripe_objects` | Mock v2 Account, payout method, OutboundPayment, idempotency records | Mock Stripe rail |
 | `outbox` | Sent letters (mock email) | Mock email sender |
 | `deployments` | `DeploymentRecord` | Mock Vercel client |
 | `ops_reports` | `OpsReport` (newest 50 kept) | Ops agent |
-| `meta` | Counters (`seq:<name>`), the persisted ledger head (`ledger:head`), mock seed markers | `nextSequence`, ledger, mocks |
+| `meta` | Counters (`seq:<name>`), the persisted ledger head (`ledger:head`), mock seed markers, and the Proving Cohort marker (`cohort:current`, a `CohortStatus`) | `nextSequence`, ledger, mocks, `seedCohort` |
 
 Claim ids are `CLM-<YYYY>-<6-digit seq>` (`formatClaimId`, from the `seq:claim` counter).
+
+**Ids and sequences.** Every counter is a `meta` document `seq:<name>`, incremented by `db.nextSequence(name)`. `<nnn>` below is
+the counter value padded to at least three digits.
+
+| Id form | Record | Sequence | Notes |
+|---|---|---|---|
+| `CLM-<YYYY>-<nnnnnn>` | Claim | `claim` | |
+| `AMD-<REASON_CODE>-<nnn>` | Charter amendment from the Calibration Log | `proposal:<REASON_CODE>` | Repeated corrections with one code merge into the open amendment |
+| `AMD-WIF.<SEGMENT>-<nnn>` | Impact-study amendment | `proposal:WIF.<SEGMENT>` | `<SEGMENT>` is `AUTO_APPROVE_LIMIT`, `MIN_GRADE_SCORE` or `MAX_FRAUD_SCORE` |
+| `AMD-SRC.<STEP>-<nnn>` | Sourcebook amendment | `proposal:SRC.<STEP>` | `<STEP>` is the upper-cased `StepId`, e.g. `AMD-SRC.INTAKE-001` |
+| `CTRL-SRC-<source nnn>-<n>` | Control proposed by a Sourcebook amendment | `source_control:<sourceId>` | Per source, so two runs of one document never reuse an id; an id already in the charter or on file is skipped |
+| `PRV-<nnn>` | Proving run | `proving_run` | |
+| `SRC-<nnn>` | Source document | `source` | |
+| `DRF-<nnn>` | Drafting run | `drafting_run` | |
+| `F-<n>` | Finding, within one drafting run | none (position in the run) | |
+| `ops_<nnnnnn>` | Ops report | `ops_report` | |
+
+The dot in `AMD-WIF.` and `AMD-SRC.` cannot occur in a normalized reviewer reason code, so the Calibration Log's
+`amendmentReasonCode` (`/^AMD-([A-Z0-9_]+)-\d+$/`) never matches these ids and never merges reviewer evidence into them. The
+Sourcebook checks each new `SRC`, `DRF`, `CTRL-SRC` and `AMD-SRC` id against the records on file before using it
+(`nextFreeId`), so a lost `meta` file cannot make it overwrite an existing record.
 
 ## 2. ClaimRecord anatomy
 
@@ -485,10 +512,10 @@ stateDiagram-v2
 | `seq` | `number` | 1, 2, 3, … with no gaps (assigned by the ledger) |
 | `id` | `string` | `evt_<uuid>` |
 | `ts` | `ISODate` | The event time, from the injected clock (time travel works) |
-| `claimId?` | `string` | Absent for platform events (`compliance.sla_sweep`, `ops.*`, `charter.amendment.resolved`) |
-| `actor` | `ActorRef { type: agent \| human \| system, id, name? }` | e.g. `agent:comms-agent`, `human:adjuster.lee`, `system:straight-through-policy`, `system:cron`, `system:stripe-webhook` |
+| `claimId?` | `string` | Absent for platform events (`compliance.sla_sweep`, `ops.*`, `charter.amendment.resolved`, and every Process Insights and Sourcebook event below, including the `llm.generate` of `charter.draft_from_source`) |
+| `actor` | `ActorRef { type: agent \| human \| system, id, name? }` | e.g. `agent:comms-agent`, `human:adjuster.lee`, `system:straight-through-policy`, `system:cron`, `system:stripe-webhook`, `system:proving-cohort` |
 | `action` | `string` | A dotted verb (catalog below) |
-| `category` | `AuditCategory` | `workflow \| decision \| communication \| payment \| crm \| compliance \| grading \| llm \| security \| ops` (`security` is declared, but no current action uses it) |
+| `category` | `AuditCategory` | `workflow \| decision \| communication \| payment \| crm \| compliance \| grading \| llm \| security \| ops` (`security` is used only by `intake.summary.rejected`) |
 | `step?` | `StepId` | The step the event happened in |
 | `mode?` | `ExecutionMode` | `llm \| simulated \| mock \| live \| human \| system` |
 | `detail` | `Record<string, unknown>` | **PII-minimized** before hashing (see below) |
@@ -547,19 +574,40 @@ does and does not prove).
 }
 ```
 
-**Action catalog** (from the source; ✓ = seen in the demo run's ledger):
+**Action catalog** (from the source; ✓ = seen in the demo run's ledger of 2026-11-29, before Process Insights; ◆ = added with Process
+Insights, detail keys below):
 
 | Category | Actions |
 |---|---|
-| `workflow` | `claim.received` ✓, `step.started` ✓, `step.completed` ✓, `step.waiting` ✓, `step.skipped` ✓, `step.failed`, `run.completed` ✓, `run.halted`, `policy.resolved` ✓, `policy.unresolved`, `intake.extracted` ✓, `charter.amendment.created` ✓, `charter.amendment.evidence_added`, `charter.version.bumped` |
+| `workflow` | `claim.received` ✓, `step.started` ✓, `step.completed` ✓, `step.waiting` ✓, `step.skipped` ✓, `step.failed`, `step.reopened`, `run.completed` ✓, `run.halted`, `policy.resolved` ✓, `policy.unresolved`, `intake.extracted` ✓, `charter.amendment.created` ✓, `charter.amendment.evidence_added`, `charter.version.bumped`, `charter.proving_run.completed` ◆, `sourcebook.source.added` ◆, `sourcebook.draft.completed` ◆ |
 | `llm` | `llm.generate` ✓, with detail `{ task, model?, fallbackReason?, usage?, latencyMs }` |
-| `decision` | `verification.completed` ✓, `review.straight_through` ✓, `review.decided` ✓, `review.info_requested` ✓, `calibration.recorded` ✓, `charter.amendment.resolved` |
+| `decision` | `verification.completed` ✓, `review.straight_through` ✓, `review.decided` ✓, `review.info_requested` ✓, `review.coverage_override`, `calibration.recorded` ✓, `charter.amendment.resolved`, `charter.amendment.proving_cited` ◆ |
 | `communication` | `email.sent` ✓, `email.failed`, `claim_file.notation` |
-| `payment` | `payment.recipient.ensured` ✓, `payment.created` ✓, `payment.status` ✓, `payment.blocked`, `payment.status_changed` (webhook) |
+| `payment` | `payment.recipient.ensured` ✓, `payment.created` ✓, `payment.status` ✓, `payment.blocked`, `payment.status_changed` (webhook), `payment.reissued` |
 | `crm` | `crm.account.upserted` ✓, `crm.policy.linked` ✓, `crm.claim.created` ✓, `crm.participant.created` ✓, `crm.items.created` ✓, `crm.claim.updated` ✓, `crm.coverage.created` ✓, `crm.payment_summary.created` ✓ |
-| `compliance` | `compliance.jurisdiction.resolved` ✓, `compliance.proof_of_loss.received` ✓, `compliance.attested` ✓, `compliance.sla_sweep` ✓, `control.violation` |
+| `compliance` | `compliance.jurisdiction.resolved` ✓, `compliance.proof_of_loss.received` ✓, `compliance.attested` ✓, `compliance.sla_sweep` ✓, `compliance.attestation_invalidated`, `compliance.finding_remediated`, `control.violation`, `charter.dossier.published` ◆ |
 | `grading` | `grading.completed` ✓ |
-| `ops` | `ops.check`, `ops.deploy.triggered`, `ops.deploy.blocked`, `ops.deploy.failed` |
+| `security` | `intake.summary.rejected` (a model-written intake summary failed the outbound screen and was replaced) |
+| `ops` | `ops.check`, `ops.deploy.triggered`, `ops.deploy.blocked`, `ops.deploy.failed`, `cohort.seeded` ◆ |
+
+**Process Insights and Sourcebook events.** None carries a `claimId`. Details are ids, hashes, codes and counts: no document text,
+no quotation, no statement, no prompt and no file content.
+
+| Action | Actor · category · mode | Detail keys | Written by |
+|---|---|---|---|
+| `cohort.seeded` | `system:proving-cohort` · `ops` · `system` | `generator`, `seed`, `waves`, `sample`, `claims`, `submitted`, `reviews`, `infoRequests`, `bettermentAdjustments`, `sweeps`, `sweepsSkipped`, `payoutReversals`, `lateReviews`, `leftOpen`, `crossClaimSignals`, `charterVersions`, `amendmentId`, `provingRunId`, `dayZero`, `endsAt`, `errors` (the exact count, even when the marker lists only 40) | `seedCohort` ([`src/insights/cohort/index.ts`](../src/insights/cohort/index.ts)) |
+| `charter.proving_run.completed` | `human:<requestedBy>` · `workflow` · `system` | `provingRunId`, `scenario` (`amendment` \| `what_if`), `proposalId` (amendment scenario), `changeKind`, `thresholdKey`, `from`, `to` (threshold changes), `charterVersion`, `measurable`, `notMeasurable` (`not_tightening` \| `no_evaluator`, when not measurable), `claims`; when measurable also `replayed`, `notReplayable`, `baselineMismatch`, `straightThroughBefore`, `straightThroughAfter`, `flipped`, `syntheticReplayed`; for an amendment with evidence claims `evidenceClaims`, `evidenceFlipped`, `evidenceAlreadyGated` | `runProvingRun` ([`src/insights/proving-actions.ts`](../src/insights/proving-actions.ts)) |
+| `charter.amendment.proving_cited` | `human:<reviewer>` · `decision` · `human` | `proposalId`, `provingRunId`, `scenario`, `charterVersion`, `measurable`, `claims`; when measurable also `replayed`, `notReplayable`, `baselineMismatch`, `straightThroughBefore`, `straightThroughAfter`, `flipped` | `citeProvingRun`, just before an acceptance is attempted, when a run for the amendment exists at the active charter version; once per reviewer and run. It is appended even when the acceptance is then refused as stale |
+| `charter.amendment.created` (origin `impact_study`) | `human:<proposedBy>` · `workflow` · `human` | `proposalId`, `origin`, `title`, `targetNode`, `changeKind` (`adjust_threshold`), `thresholdKey`, `from`, `to`, `evidenceClaims` (0), `charterVersion`; with a run also `provingRunId`, `flipped`, `replayed` | `proposeThresholdAmendment` |
+| `charter.amendment.created` (origin `sourcebook`) | `human:<proposedBy>` · `workflow` · `human` | `id`, `proposalId`, `origin`, `sourceId`, `sourceSha256`, `draftingRunId`, `findingId`, `targetNode`, `changeKind` (`add_control`), `controlId`, `controlKind`, `regulatoryRef` (only when derived from the registry), `evidenceClaims` (0), `charterVersion`, `injectionSuspected` | `fileFinding` ([`src/insights/sourcebook/index.ts`](../src/insights/sourcebook/index.ts)) |
+| `charter.dossier.published` | `human:<publishedBy>` · `compliance` · `human`; `regulatoryRefs` §4 | `charterVersion`, `canonicalSha256`, `stamp` (`draft` \| `final`), `active`, `files` (`{ format, sha256, bytes }` for md, bpmn and json) | `recordDossierPublished` ([`src/insights/dossier/publish.ts`](../src/insights/dossier/publish.ts)) |
+| `sourcebook.source.added` | `human:<addedBy>` · `workflow` · `human` | `sourceId`, `sha256`, `chars`, `kind`, `synthetic` | `addSource`, `loadSampleSources` |
+| `llm.generate` (task `charter.draft_from_source`) | `agent:assayer-agent` · `llm` · `llm` \| `simulated` | `task`, `model`, `fallbackReason`, `usage`, `latencyMs` (no `claimId`, no `step`) | `draftFromSource` |
+| `sourcebook.draft.completed` | `human:<requestedBy>` · `workflow` · `llm` \| `simulated` | `draftingRunId`, `sourceId`, `sha256`, `charterVersion`, `fallbackReason?`, `findings`, `byStatus` (`new`, `already_covered`, `filed`), `byKind` (`control`, `exception_path`, `open_question`), `rejected` (a count per rejection reason), `rejectedTotal`, `malformed`, `injectionSuspected`, `injectionCategories` (detector category ids, never the matched text) | `draftFromSource` |
+
+The Calibration Log's own `charter.amendment.created` (origin `human_correction`) carries `proposalId`, `reasonCode`, `title`,
+`targetNode`, `changeKind` and `evidenceClaims`, with actor `agent:assayer-agent` and mode `system`. An acceptance refused as stale
+(409) writes no `charter.amendment.resolved` and no `charter.version.bumped`.
 
 ## 6. SLA clock lifecycle
 
@@ -637,8 +685,78 @@ dropped-field warnings. The mock's `describe` exposes exactly the mapped fields,
 | Process Charter | `ProcessCharter` (+ optional `thresholds` extension, `GovernedCharter`) | `id`, `version` (semver; minor bumped per accepted proposal), `nodes[]` (`CharterNode`: id, label, agent, lane, controls[], expectedDurationMins), `edges[]` (with `condition`), `changelog[]` |
 | Grade | `GradeReport` | `stage`, `charterVersion`, `overallScore`, `letter`, `dimensions[]` (key, score, weight, findings), `deviations[]` (`ConformanceDeviation`: type, step?, control?, severity), `routing`, `mode` |
 | Calibration Log entry | `CalibrationEntry` | `id` (`dec_<claimId>_<ms>`), `agentRecommendation` {recommendation, payoutCents, gradeLetter?}, `humanDecision` {decision, payoutCents}, `agreed`, `delta`, `reasonCode?`, `proposalId?` |
-| Charter amendment | `CharterAmendment` | `id` (`AMD-<REASON_CODE>-<nnn>`), `source` (`human_correction` \| `conformance_pattern`), `title`, `targetNode`, `change` (`add_control` \| `adjust_threshold`), `evidenceClaimIds[]`, `status` (proposed → accepted \| rejected), `resolvedBy` |
+| Charter amendment | `CharterAmendment` | `id` (three forms, below), `source` (`AmendmentSource`), `title`, `description`, `targetNode`, `change` (`add_control` \| `adjust_threshold`), `evidenceClaimIds[]`, `status` (proposed → accepted \| rejected), `resolvedAt`, `resolvedBy`, `provingRunId?`, `provenance?` |
 | Ops report | `OpsReport` | `id` (`ops_NNNNNN`), `checks[]` {name, status, detail}, `summary`, `deployment?` |
+
+**Where an amendment comes from.** `AmendmentSource` has four members, and the id form follows the origin:
+
+| `source` | Created by | Id | `change` | Extra fields |
+|---|---|---|---|---|
+| `human_correction` | The Calibration Log, from reviewer disagreements merged by reason code (`recordHumanDecision`) | `AMD-<REASON_CODE>-<nnn>` | `add_control` or `adjust_threshold`, from a fixed blueprint table | — |
+| `conformance_pattern` | Declared in the union; no code path creates one today | — | — | — |
+| `impact_study` | A person filing a what-if proving run (`proposeThresholdAmendment`, `POST /api/charter/impact-amendments`) | `AMD-WIF.<SEGMENT>-<nnn>` | `adjust_threshold` only, tighten-only, `targetNode: "grade"` | `provingRunId`: the proving run filed with it |
+| `sourcebook` | A person filing one verified Sourcebook finding (`fileFinding`) | `AMD-SRC.<STEP>-<nnn>` | `add_control` only: a declared control `CTRL-SRC-<source nnn>-<n>` | `provenance`: `AmendmentProvenance` |
+
+`AmendmentProvenance` is `{ sourceId, sourceTitle, sourceSha256, draftingRunId, findingId, quote, start, end }`: the document, its
+hash at drafting, the run and finding, and the verified quotation with its offsets in `SourceDocument.text`.
+
+Whatever its origin, an amendment changes nothing until a person accepts it (`resolveAmendment`). Acceptance re-checks an
+`adjust_threshold` against the charter as it stands: if an accepted amendment already governs that threshold at an equal or stricter
+value, the acceptance is refused with 409 and the amendment stays `proposed` (`assertThresholdStillTightens`,
+[ADR 0005](adr/0005-governed-process-charter-and-calibration-log.md)).
 
 In the demo run, the Calibration Log held 3 entries (1 agreed), and the proposals collection held `AMD-BETTERMENT_REMOVED-001`
 (`add_control` on `verify`) and `AMD-DUTIES_AFTER_LOSS-001` (`adjust_threshold` of `routing.maxFraudScore`), both `proposed`.
+
+## 9. Process insights and Sourcebook records
+
+The types are in [`src/core/types.ts`](../src/core/types.ts), in the blocks *Process insights: derived read models, never
+authoritative* and *Sourcebook*. Most of them are computed on read and never stored ([ADR 0013](adr/0013-insights-as-derived-read-models.md));
+the stored ones are marked.
+
+**Shared shapes**
+
+| Type | Shape | Notes |
+|---|---|---|
+| `Share` | `{ hits, n }` | A rate as counts. Printed "hits of n"; a percentage only when n ≥ 30 (`MIN_RATE_N`, `formatShare` in [`src/insights/format.ts`](../src/insights/format.ts)) |
+| `DurationStat` | `{ n, medianMs, p90Ms, maxMs }` | Nearest-rank statistics: every value is an observed duration |
+| `RoutingThresholdKey` | `"routing.autoApproveLimitCents" \| "routing.minGradeScore" \| "routing.maxFraudScore"` | Equal to `THRESHOLD_KEYS` in `charter.ts` (asserted by a test) |
+| `RoutingPolicy` | `{ mode, autoApproveLimitCents, minGradeScore, maxFraudScore }` | Structurally `AppConfig["routing"]` |
+
+**Process insights**
+
+| Type | Stored? | Key fields |
+|---|---|---|
+| `CohortOptions` | no | `seed?`, `waves?` (1 \| 2), `sample?` |
+| `CohortStatus` | yes: `meta` / `cohort:current` | `loaded`, `generator?` (`proving-cohort/1`), `seed?`, `waves?`, `claims?`, `dayZero?`, `endsAt?` (simulated clock range), `charterVersions?`, `plantedEffects?`, `crossClaimSignals?`, `routing?` (forced during seeding), `notes?` (seeding errors start with `error: `). `{ loaded: false }` when there is no marker |
+| `CohortResult` | no | `status`, `claims`, `reviews`, `sweeps`, `payoutReversals`, `ledgerOk`, `elapsedMs` |
+| `TraceEvent` | no | `caseId`, `seq` (the only ordering key), `at`, `activity` (`StepId`), `lifecycle` (`start \| complete \| suspend \| skip \| fail \| reopen \| info_request`), `resource`, `resourceType`, `mode?`, `attempt?`, `durationMs?` |
+| `TraceCase` | no | `caseId`, `charterVersion` (of the pre-decision grade, else the run), `closed`, `ledgerBacked`, `attributes: CaseAttributes` |
+| `CaseAttributes` | no | `channel`, `lossType`, `lineOfBusiness`, `jurisdiction`, `routing`, `outcome`, `fraudBand` (`none \| low \| elevated \| high \| unknown`), `payoutBand` (`none \| under_1k \| 1k_to_5k \| over_5k`), `synthetic` |
+| `EventLog` | no | `cases`, `events`, `degradedCaseIds` (claims rebuilt from `run.trace` because the ledger has no step rows for them) |
+| `PathVariant`, `FlowEdge`, `PathsReport` | no | Variants (`key`, `tokens`, `cases`, `caseIds`, `closedCases`, `medianCycleMs`, `outcomes`, `reworkCases`, `declared`), directly-follows edges (`from`, `to`, `count`, `declared`) and charter edges never taken (`untraversed`) |
+| `StepDwell`, `DwellReport` | no | Per step `executions`, `processing` (null = not measured), `waitBefore`, `expectedMins`, `selfLoops`, `loops`, `reworkCases`; the report's `clock` (`measured \| frozen`), `gate` (`decided`, `open`, `dwell`, `infoLoops`), `rework`, `bottleneck` |
+| `DriverTarget`, `DriverRow` | no | Targets `any_deviation \| sent_to_human \| reviewer_override \| sla_breach \| rework`; a row is `{ attribute, value, inGroup: Share, rest: Share, differencePts, support: anecdotal \| indicative }` |
+| `ProvingScenario` | inside `ProvingRun` | `{ kind: "amendment", amendmentId }` \| `{ kind: "what_if", key, to }` |
+| `ProvingRun` | yes: `proving_runs` | `id` (`PRV-<nnn>`), `at`, `requestedBy`, `scenario`, `charterVersion` (active when computed), `change` (the parsed change), `measurable`, `notMeasurableReason?`, `population` (`claims`, `replayed`, `notReplayable`, `baselineMismatch`), `straightThrough` (`before`, `after`: `Share`), `flippedCount`, `flipped: ProvingFlip[]` (at most 50: `claimId`, `charterVersion`, `addedReasons`, `payoutCents`, `fraudScore`, `gradeScore`), `evidence?`, `synthetic: Share`, `notes` |
+| `CharterVersionRef` | no (read from `charters`) | `version`, `publishedAt`, `active`, `change?`, `proposalId?` |
+| `CharterDelta`, `CharterRedline` | no | `kind` (`control_added \| control_changed \| control_removed \| threshold_changed \| edge_added \| edge_removed \| node_changed`), `node?`, `controlId?`, `thresholdKey?`, `before?`, `after?`, `attributedTo?`; the redline's `deltas` and `unattributed` |
+| `VersionCohort`, `VersionComparison` | no | Per version `gradedClaims`, `straightThrough`, `agreement`, `gateDwell`, `deviationsPerClaim`, `topPath`; the comparison's `verdict` (`insufficient_data \| compared`), `minCohort`, `variantDistance`, `predicted?`, `caveats` |
+| `DossierFormat`, `DossierManifest` | the manifest's values go into a `charter.dossier.published` event | `md \| bpmn \| json`; `{ charterVersion, canonicalSha256, stamp: draft \| final, files: { format, sha256, bytes }[] }`. The files themselves are regenerated on request, never stored |
+| `ControlEnforcement`, `Hallmark` | no | `replayed \| declared_only`; per control `controlId`, `node`, `origin` (`baseline \| amendment`), `amendmentId?`, `amendmentSource?`, `sourceId?`, `sinceVersion`, `verifier` (null = unattested), `authority?`, `evidenceClaims`, `enforcement` |
+| `StepWarrant` | no | `rule_automated \| agent \| agent_under_gate \| human`, derived from the charter |
+| `FinenessCheck`, `FinenessReport` | no | Per check `id`, `group` (`structure \| controls \| provenance \| integrity`), `status` (`pass \| warn \| fail`), `subjects`, `detail`; the report's `failed`, `warned`, `stamp` (`final` when nothing fails). No score |
+
+**Sourcebook**
+
+| Type | Stored? | Key fields |
+|---|---|---|
+| `SourceKind` | — | `procedure \| interview_notes \| policy_memo \| regulation_excerpt` |
+| `SourceDocument` | yes: `sources` | `id` (`SRC-<nnn>`), `title` (1–120), `kind`, `text` (1–20,000 characters after line endings are normalized), `chars`, `sha256` (of `text`), `addedBy`, `addedAt`, `synthetic` (true only for the two shipped samples) |
+| `FindingKind`, `FindingStatus` | — | `control \| exception_path \| open_question`; `new \| already_covered \| filed` |
+| `SourceFinding` | inside `DraftingRun` | `id` (`F-<n>`), `kind`, `step` (`StepId \| null`), `statement`, `quote`, `start`, `end` (`quote` is `text.slice(start, end)`), `controlKind?`, `regulatoryRef?` (only from the regulatory registry, never from the model), `status`, `coveredBy?` (control id), `amendmentId?` (when filed) |
+| `DraftRejection` | inside `DraftingRun` | `quote_not_found \| ungrounded_number \| unsafe_text \| duplicate_in_run \| over_limit \| invalid_step` |
+| `DraftingRun` | yes: `drafting_runs` | `id` (`DRF-<nnn>`), `sourceId`, `sourceSha256`, `at`, `requestedBy`, `mode` (`llm \| simulated`), `fallbackReason?`, `charterVersion`, `findings` (at most 25), `rejected` (`{ reason, count }` for all six reasons), `injectionSuspected`, `notes` |
+
+A drafting run is written once and changed only when `fileFinding` marks one of its findings `filed` with the `amendmentId`. A
+source document is never edited: filing re-checks its hash and the quotation's offsets, and refuses (409) when they no longer match.

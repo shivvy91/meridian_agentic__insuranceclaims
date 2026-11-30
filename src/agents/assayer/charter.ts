@@ -472,6 +472,25 @@ export function withGovernanceLock<T>(db: Database, fn: () => Promise<T>): Promi
  * version. Throws NotFoundError (unknown id), ConflictError (already resolved) or ValidationError (bad input or an
  * unsupported change) — in which case nothing is persisted.
  */
+/**
+ * Governed thresholds only ever tighten. A threshold amendment is checked against the charter as it stands at
+ * acceptance, not only when it was filed: if another accepted amendment has since governed the same threshold at an
+ * equal or stricter value, accepting this one would loosen routing (or change nothing) and its "from" would misstate
+ * the value it replaces. Such an amendment is stale: refuse it (409) and leave it proposed for a person to reject.
+ * The comparison is charter-only because routing in force is already the stricter of operator config and charter.
+ */
+export function assertThresholdStillTightens(id: string, charter: ProcessCharter, change: Extract<CharterChange, { kind: "adjust_threshold" }>): void {
+  const governed = charterThresholds(charter)[change.key];
+  if (governed === undefined) return;
+  const stricterIsLower = change.key !== "routing.minGradeScore";
+  const tightens = stricterIsLower ? change.to < governed : change.to > governed;
+  if (!tightens) {
+    throw new ConflictError(
+      `Charter amendment ${id} is stale: ${change.key} is already governed at ${formatThreshold(change.key, governed)}, so moving it to ${formatThreshold(change.key, change.to)} would not tighten routing. Reject it and file a new one if a change is still wanted.`,
+    );
+  }
+}
+
 export async function resolveAmendment(
   db: Database,
   ledger: AuditLedger,
@@ -497,6 +516,7 @@ export async function resolveAmendment(
     let change: CharterChange | undefined;
     if (status === "accepted") {
       change = parseCharterChange(proposal.change);
+      if (change.kind === "adjust_threshold") assertThresholdStillTightens(id, current, change);
       published = await publish(db, applyCharterChange(current, change, { at, proposalId: id }));
     }
 

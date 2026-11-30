@@ -20,6 +20,7 @@ import { GENERATED_NOTE } from "@/insights/dossier/canonical";
 import type { DossierPublication, PublicationStanding } from "@/insights/dossier/publish";
 import { formatDateTime } from "@/lib/format";
 import { DossierStamp } from "./FinenessCard";
+import { InsightStyles } from "./InsightStyles";
 
 /** Handle recorded as the publisher from this page (POC: no per-user auth; the same handle resolves amendments). */
 export const DOSSIER_PUBLISHER = "governance.lead";
@@ -35,6 +36,8 @@ const DOSSIER_CSS = `
 .dz-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .dz-versions .section-title { margin: 0 4px 0 0; }
 .dz-table tbody th { font-weight: 600; color: var(--heading); }
+.dz-table .dz-filename { overflow-wrap: break-word; min-width: 17ch; }
+.dz-keepcase { text-transform: none; letter-spacing: 0.02em; }
 .dz-table tbody tr:nth-child(even) th { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
 .dz-table tbody tr:hover th { background: var(--accent-soft); }
 .dz-table tbody tr:last-child th { border-bottom: 0; }
@@ -49,9 +52,12 @@ const DOSSIER_CSS = `
 
 export function DossierStyles(): ReactElement {
   return (
-    <style href="meridian-insights-dossier" precedence="default">
-      {DOSSIER_CSS}
-    </style>
+    <>
+      <style href="meridian-insights-dossier" precedence="default">
+        {DOSSIER_CSS}
+      </style>
+      <InsightStyles />
+    </>
   );
 }
 
@@ -140,7 +146,7 @@ export function DossierPanel({
         </Fact>
       </dl>
 
-      <div className="table-wrap">
+      <div className="table-wrap ins-scroll">
         <table className="table dz-table">
           <caption>
             The three files generated from charter v{version}. Each opens with the version, the canonical hash and the line &ldquo;{GENERATED_NOTE}&rdquo;
@@ -160,7 +166,7 @@ export function DossierPanel({
             {dossier.files.map((file) => (
               <tr key={file.format}>
                 <th scope="row">{DOSSIER_FORMAT_LABEL[file.format]}</th>
-                <td className="mono">{file.filename}</td>
+                <td className="mono dz-filename">{file.filename}</td>
                 <td className="num">{bytes.format(file.bytes)} bytes</td>
                 <td>
                   <span className="dz-hash">{file.sha256}</span>
@@ -179,7 +185,13 @@ export function DossierPanel({
       <div className="dz-publish">
         <ActionButton
           endpoint="/api/charter/dossier/publish"
-          body={{ publishedBy: DOSSIER_PUBLISHER, version, canonicalSha256: dossier.canonicalSha256 }}
+          body={{
+            publishedBy: DOSSIER_PUBLISHER,
+            version,
+            canonicalSha256: dossier.canonicalSha256,
+            // What this page showed: the server refuses (409) if the stamp or any file differs by the time of the click.
+            shown: { stamp: dossier.stamp, files: dossier.files.map((f) => ({ format: f.format, sha256: f.sha256 })) },
+          }}
           label={dossier.stamp === "final" ? "Publish this dossier" : "Publish this draft"}
           pendingLabel="Recording…"
           variant={dossier.stamp === "final" ? "primary" : "secondary"}
@@ -198,7 +210,7 @@ export function DossierPanel({
 
       <section aria-labelledby="dz-record-title" className="stack-xs">
         <h3 className="section-title" id="dz-record-title">
-          Publication record for v{version}
+          Publication record for <span className="dz-keepcase">v{version}</span>
         </h3>
         {publications.length === 0 ? (
           <p className="small muted">No publication of this version is on the ledger.</p>

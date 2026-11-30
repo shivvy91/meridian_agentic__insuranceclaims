@@ -31,6 +31,7 @@ import type {
   TraceLifecycle,
 } from "@/core/types";
 import { isSyntheticClaim } from "./format";
+import { compareVersions } from "./versions";
 
 /** Ledger action → lifecycle value. A Map, so a hostile action name ("constructor", "__proto__") matches nothing. */
 export const LIFECYCLE_BY_ACTION: ReadonlyMap<string, TraceLifecycle> = new Map<string, TraceLifecycle>([
@@ -228,7 +229,7 @@ export interface EventLogSummary {
   degradedCases: number;
   /** Synthetic (Proving Cohort) cases among all cases. */
   synthetic: Share;
-  /** Charter versions the cases were graded under, in ascending text order. */
+  /** Charter versions the cases were graded under, oldest first (semver order: 1.9.0 before 1.10.0; unparseable strings last). */
   charterVersions: string[];
   /** Timestamps of the first and last event by sequence (absent for an empty register). */
   firstAt?: ISODate;
@@ -245,7 +246,7 @@ export function summarizeEventLog(log: EventLog): EventLogSummary {
     ledgerBackedCases: log.cases.filter((c) => c.ledgerBacked).length,
     degradedCases: log.degradedCaseIds.length,
     synthetic: { hits: log.cases.filter((c) => c.attributes.synthetic).length, n: log.cases.length },
-    charterVersions: [...new Set(log.cases.map((c) => c.charterVersion))].sort(byText),
+    charterVersions: [...new Set(log.cases.map((c) => c.charterVersion))].sort(compareVersions),
     ...(span.length > 0 ? { firstAt: span[0].at, lastAt: span[span.length - 1].at } : {}),
   };
 }

@@ -19,7 +19,7 @@
  * Must not import @/core/runtime. Assayer functions come from their own files, never from the barrel.
  */
 import { z } from "zod";
-import { applyCharterChange, formatThreshold, getActiveCharter, getCharterVersion, parseCharterChange, THRESHOLD_KEYS, withGovernanceLock } from "@/agents/assayer/charter";
+import { applyCharterChange, assertThresholdStillTightens, formatThreshold, getActiveCharter, getCharterVersion, parseCharterChange, THRESHOLD_KEYS, withGovernanceLock } from "@/agents/assayer/charter";
 import { ConflictError, NotFoundError, ValidationError, toValidationIssues } from "@/core/errors";
 import type { CharterAmendment, ClaimRecord, ProcessCharter, ProvingRun, ProvingScenario, RoutingThresholdKey } from "@/core/types";
 import type { InsightDeps } from "./deps";
@@ -249,7 +249,9 @@ export async function citeProvingRun(deps: InsightDeps, amendmentId: string, rev
     const at = deps.now().toISOString();
     try {
       // Cite only an acceptance that can be applied; resolveAmendment reports the error for one that cannot.
-      applyCharterChange(active, parseCharterChange(amendment.change), { at, proposalId: amendment.id });
+      const change = parseCharterChange(amendment.change);
+      if (change.kind === "adjust_threshold") assertThresholdStillTightens(amendment.id, active, change);
+      applyCharterChange(active, change, { at, proposalId: amendment.id });
     } catch {
       return;
     }

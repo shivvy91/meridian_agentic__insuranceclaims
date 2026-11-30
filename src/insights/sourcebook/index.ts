@@ -27,7 +27,7 @@ import type { InsightDeps } from "../deps";
 import { type DraftOutput, extractFindings } from "./extract";
 import { DRAFT_OUTPUT_SCHEMA, DRAFT_SYSTEM_PROMPT, DRAFT_TASK, buildDraftPrompt, promptTruncatesDocument } from "./prompt";
 import { SAMPLE_SOURCES } from "./samples";
-import { findCoveringControl, registryReference, safeStatement, ungroundedNumbers, verifyDraft } from "./verify";
+import { findCoveringControl, registryReference, safeStatement, ungroundedCitations, ungroundedNumbers, verifyDraft } from "./verify";
 
 export const SOURCE_KINDS = ["procedure", "interview_notes", "policy_memo", "regulation_excerpt"] as const satisfies readonly SourceKind[];
 export const MAX_SOURCE_TITLE_CHARS = 120;
@@ -78,12 +78,47 @@ export function sha256Hex(text: string): string {
 const sourcesOf = (deps: InsightDeps) => deps.db.collection<SourceDocument>("sources");
 const runsOf = (deps: InsightDeps) => deps.db.collection<DraftingRun>("drafting_runs");
 
+/** Far more ids than a store ever holds; a counter that cannot find a free one within this many steps is broken. */
+const MAX_ID_PROBES = 10_000;
+
+/**
+ * The next id of a counter that is not already on file. Counters live in the `meta` collection; if that file is
+ * lost or unreadable while the rest of the store survives, a counter restarts at 1 and would hand out the id of a
+ * document, an amendment or a control that exists. Writing under such an id would replace the record (an accepted
+ * amendment with its resolver, or the wording of an accepted control), so every id is checked before it is used.
+ */
+async function nextFreeId(deps: InsightDeps, sequence: string, make: (n: number) => string, taken: (id: string) => boolean | Promise<boolean>): Promise<string> {
+  for (let probe = 0; probe < MAX_ID_PROBES; probe++) {
+    const id = make(await deps.db.nextSequence(sequence));
+    if (!(await taken(id))) return id;
+  }
+  throw new ConflictError("The store's id counters do not match its contents; nothing was written");
+}
+
 /** A source document without its text: what lists and API responses carry by default. */
 export type SourceSummary = Omit<SourceDocument, "text">;
 
 export function summarizeSource(source: SourceDocument): SourceSummary {
   const { text: _text, ...summary } = source;
   return summary;
+}
+
+/** A finding without the two fields that carry document text (the quotation, and the statement drafted from it). */
+export type FindingSummary = Omit<SourceFinding, "quote" | "statement">;
+/** A drafting run whose findings carry no document text: what the API lists unless the text is asked for. */
+export type DraftingRunSummary = Omit<DraftingRun, "findings"> & { findings: FindingSummary[] };
+
+/**
+ * A drafting run without document text. A finding's quotation is a passage of the pasted document verbatim, and
+ * the rule-based extractor's statement is that passage again, so a run with its findings is most of the document.
+ * Ids, kinds, steps, offsets, statuses, counts and the code-written notes stay.
+ */
+export function summarizeDraftingRunFindings(run: DraftingRun): DraftingRunSummary {
+  const findings = (Array.isArray(run.findings) ? run.findings : []).map((finding): FindingSummary => {
+    const { quote: _quote, statement: _statement, ...summary } = finding;
+    return summary;
+  });
+  return { ...run, findings };
 }
 
 /** One line for a drafting run: counts only, never document text. */
@@ -106,8 +141,9 @@ export async function listSources(deps: InsightDeps): Promise<SourceDocument[]> 
 
 async function storeSource(deps: InsightDeps, input: { title: string; kind: SourceKind; text: string; synthetic: boolean }, addedBy: string): Promise<SourceDocument> {
   const at = deps.now().toISOString();
+  const sources = sourcesOf(deps);
   const source: SourceDocument = {
-    id: `SRC-${pad3(await deps.db.nextSequence(SOURCE_SEQUENCE))}`,
+    id: await nextFreeId(deps, SOURCE_SEQUENCE, (n) => `SRC-${pad3(n)}`, async (id) => (await sources.get(id)) !== undefined),
     title: input.title,
     kind: input.kind,
     text: input.text,
@@ -117,7 +153,7 @@ async function storeSource(deps: InsightDeps, input: { title: string; kind: Sour
     addedAt: at,
     synthetic: input.synthetic,
   };
-  const stored = await sourcesOf(deps).upsert(source);
+  const stored = await sources.upsert(source);
   await deps.ledger.append({
     ts: at,
     actor: { type: "human", id: addedBy },
@@ -244,7 +280,7 @@ export async function draftFromSource(deps: InsightDeps, sourceId: string, reque
 
   const at = deps.now().toISOString();
   const run: DraftingRun = {
-    id: `DRF-${pad3(await deps.db.nextSequence(RUN_SEQUENCE))}`,
+    id: await nextFreeId(deps, RUN_SEQUENCE, (n) => `DRF-${pad3(n)}`, async (candidate) => (await runsOf(deps).get(candidate)) !== undefined),
     sourceId: source.id,
     sourceSha256: source.sha256,
     at,
@@ -343,11 +379,11 @@ export async function fileFinding(deps: InsightDeps, runId: string, findingId: s
     if (!source) throw new ConflictError(`Source document ${run.sourceId} is no longer on file; a finding cannot be filed without its document`);
     const intact = typeof source.text === "string" && sha256Hex(source.text) === run.sourceSha256 && source.text.slice(finding.start, finding.end) === finding.quote;
     if (!intact) throw new ConflictError(`Source document ${source.id} no longer matches drafting run ${run.id}; draft from the document again`);
-    // With the quotation re-established from the document, the statement is put through the same text and number
-    // checks again, and the reference is derived again from the quotation: nothing is taken on trust from the stored
-    // run.
+    // With the quotation re-established from the document, the statement is put through the same text, number and
+    // citation checks again, and the reference is derived again from the quotation: nothing is taken on trust from
+    // the stored run.
     const statement = safeStatement(finding.statement);
-    if (!statement || statement !== finding.statement || ungroundedNumbers(statement, finding.quote).length > 0) {
+    if (!statement || statement !== finding.statement || ungroundedNumbers(statement, finding.quote).length > 0 || ungroundedCitations(statement, finding.quote).length > 0) {
       throw new ConflictError(`Finding ${finding.id} of ${run.id} no longer passes the checks it was kept under; draft from the document again`);
     }
     const reference = registryReference(finding.quote);
@@ -363,14 +399,24 @@ export async function fileFinding(deps: InsightDeps, runId: string, findingId: s
 
     // The same passage of the same document may already be waiting for a decision (filed from another run).
     const amendments = deps.db.collection<CharterAmendment>("amendments");
-    const waiting = (await amendments.list()).find(
+    const onFile = await amendments.list();
+    const waiting = onFile.find(
       (a) => isSourcebookProposal(a) && a.provenance?.sourceSha256 === run.sourceSha256 && a.provenance.start === finding.start && a.provenance.end === finding.end && a.targetNode === finding.step,
     );
     if (waiting) throw new ConflictError(`${waiting.id} already proposes this passage of ${source.id} and is awaiting a decision`);
 
     const sourceNumber = /^SRC-(\d+)$/.exec(source.id)?.[1] ?? pad3(idNumber(source.id));
+    // `add_control` replaces a control that has the same id, so the id must be one no control and no amendment on
+    // file uses: a filed finding can add a sentence to the charter and can never reword one that is already there.
+    const controlIdsInUse = new Set<string>([
+      ...active.nodes.flatMap((n) => (Array.isArray(n.controls) ? n.controls : []).map((c) => c.id)),
+      ...onFile.flatMap((a) => {
+        const id = (a.change as { control?: { id?: unknown } } | undefined)?.control?.id;
+        return typeof id === "string" ? [id] : [];
+      }),
+    ]);
     const control: CharterControl = {
-      id: `CTRL-SRC-${sourceNumber}-${await deps.db.nextSequence(controlSequence(source.id))}`,
+      id: await nextFreeId(deps, controlSequence(source.id), (n) => `CTRL-SRC-${sourceNumber}-${n}`, (id) => controlIdsInUse.has(id)),
       description: statement,
       kind: finding.controlKind,
       ...(reference ? { regulatoryRef: reference } : {}),
@@ -383,7 +429,7 @@ export async function fileFinding(deps: InsightDeps, runId: string, findingId: s
 
     const segment = finding.step.toUpperCase();
     const amendment: CharterAmendment = {
-      id: `AMD-SRC.${segment}-${pad3(await deps.db.nextSequence(amendmentSequence(segment)))}`,
+      id: await nextFreeId(deps, amendmentSequence(segment), (n) => `AMD-SRC.${segment}-${pad3(n)}`, (id) => onFile.some((a) => a.id === id)),
       createdAt: at,
       source: "sourcebook",
       title: `Add ${CONTROL_KIND_LABEL[control.kind]} control to ${node.label}`,

@@ -11,18 +11,23 @@ import type { ReactElement } from "react";
 import { Badge } from "@/components/ui";
 import type { VersionComparison } from "@/core/types";
 import { cohortRows, predictionSentence } from "@/insights/version-cohorts";
+import { InsightStyles } from "./InsightStyles";
 
 export function VersionCohortStyles(): ReactElement {
   return (
-    <style href="meridian-insights-versions" precedence="default">
-      {VERSION_COHORTS_CSS}
-    </style>
+    <>
+      <style href="meridian-insights-versions" precedence="default">
+        {VERSION_COHORTS_CSS}
+      </style>
+      <InsightStyles />
+    </>
   );
 }
 
 const VERSION_COHORTS_CSS = `
 .vc-verdict { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .vc-table tbody th { font-weight: 600; color: var(--heading); min-width: 170px; }
+.vc-table thead th:nth-child(2), .vc-table thead th:nth-child(3) { text-transform: none; letter-spacing: 0.02em; }
 .vc-table tbody tr:nth-child(even) th { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
 .vc-table tbody tr:hover th { background: var(--accent-soft); }
 .vc-table tbody tr:last-child th { border-bottom: 0; }
@@ -31,7 +36,14 @@ const VERSION_COHORTS_CSS = `
 .vc-caveats { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 0.8125rem; line-height: 1.5; max-width: 96ch; overflow-wrap: anywhere; }
 .vc-form { display: grid; grid-template-columns: repeat(2, minmax(180px, 1fr)) auto; gap: 12px 16px; align-items: end; }
 @media (max-width: 720px) { .vc-form { grid-template-columns: 1fr; } }
-.vc-versions td, .vc-versions th { overflow-wrap: anywhere; }
+.vc-versions td, .vc-versions th { overflow-wrap: break-word; padding-left: 10px; padding-right: 10px; }
+.vc-versions thead th { white-space: normal; }
+.vc-versions .vc-when { min-width: 13ch; }
+.vc-versions .vc-change { min-width: 20ch; overflow-wrap: anywhere; }
+.vc-versions .vc-id { white-space: nowrap; }
+.vc-versions tbody tr:nth-child(even) th { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
+.vc-versions tbody tr:hover th { background: var(--accent-soft); }
+.vc-versions tbody tr:last-child th { border-bottom: 0; }
 `;
 
 export function VersionCohortsTable({ comparison }: { comparison: VersionComparison }): ReactElement {
@@ -54,7 +66,7 @@ export function VersionCohortsTable({ comparison }: { comparison: VersionCompari
         </span>
       </p>
 
-      <div className="table-wrap">
+      <div className="table-wrap ins-scroll">
         <table className="table vc-table">
           <caption>
             Version cohorts: claims whose latest pre-decision grade was made under {same ? `charter v${to.version}` : `charter v${from.version} and under charter v${to.version}`}. Shares are counts (&ldquo;k

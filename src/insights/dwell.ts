@@ -19,8 +19,13 @@
  *
  * Frozen clock. On an injected clock that does not move inside a run (the demo, the Proving Cohort, most tests)
  * every automated step records a duration of 0 ms. Reporting "0 ms" would present an artefact of the clock as a
- * measurement, so when every automated completion has duration 0 the report says `clock: "frozen"` and returns
- * `processing: null` for the automated steps. Time a person took at the gate spans clock moves and is still reported.
+ * measurement, so the rule is applied claim by claim: a claim whose automated completions ALL have duration 0 ran on
+ * a clock that did not move, and its automated durations are left out of the processing figures. A claim with at
+ * least one non-zero automated duration ran on a moving clock, and all of its durations count, zeros included.
+ * When no claim has a measured automated duration the report says `clock: "frozen"` and returns `processing: null`
+ * for the automated steps. In a store that mixes simulated history with live claims (a seeded Proving Cohort plus
+ * claims submitted afterwards) the report is `measured` and `processing.n` counts the live completions only, so it
+ * can be far below `executions`. Time a person took at the gate spans clock moves and is always reported.
  *
  * What this cannot tell you: handling time apart from queue time, anything about a wait that has not ended, time
  * spent inside a step (tool and model calls are not events), or whether a charter target is a sensible target.
@@ -71,7 +76,7 @@ export function expectedRatio(step: Pick<StepDwell, "processing" | "expectedMins
  * section and the page, so the limits travel with the numbers instead of living only in the UI.
  * `synthetic` is true when the store holds Proving Cohort claims.
  */
-export function dwellCaveats(report: Pick<DwellReport, "clock">, opts: { synthetic?: boolean } = {}): string[] {
+export function dwellCaveats(report: Pick<DwellReport, "clock"> & Partial<Pick<DwellReport, "steps">>, opts: { synthetic?: boolean } = {}): string[] {
   const out = [
     "Gate dwell is queue plus handling: it runs from the claim entering the review queue to the decision. Reviewer pick-up time is not recorded, so time spent waiting cannot be separated from time spent deciding.",
     "Claims still waiting at the review gate are counted, not timed: an open wait is not in the dwell figures until it is decided.",
@@ -80,6 +85,16 @@ export function dwellCaveats(report: Pick<DwellReport, "clock">, opts: { synthet
   ];
   if (report.clock === "frozen") {
     out.push("Clock: simulated. Time does not move inside a run, so automated processing time is not measured (null). That is not the same as zero.");
+  } else {
+    // A store that mixes simulated history with live claims: say how much of the processing column is measured.
+    const automated = (report.steps ?? []).filter((s) => s.agent !== "human");
+    const completions = automated.reduce((sum, s) => sum + s.executions, 0);
+    const measured = automated.reduce((sum, s) => sum + (s.processing?.n ?? 0), 0);
+    if (measured < completions) {
+      out.push(
+        `Processing time is measured for ${measured} of ${completions} automated step completions. The others recorded no duration, or belong to claims whose automated steps all recorded 0 ms (a simulated clock that does not move inside a run): they are left out, not counted as zero, so a step's sample count (n) can be far below its runs.`,
+      );
+    }
   }
   if (opts.synthetic) {
     out.push("The store holds Proving Cohort claims: reviewer delays, late reviews, information requests and payout reversals are scripted, so the dwell distribution is authored, not observed.");
@@ -89,7 +104,7 @@ export function dwellCaveats(report: Pick<DwellReport, "clock">, opts: { synthet
 
 interface StepTally {
   executions: number;
-  /** `durationMs` of completions by an agent or the system (unmeasured on a frozen clock). */
+  /** `durationMs` of completions by an agent or the system, from claims whose clock moved inside a run. */
   automated: number[];
   /** `durationMs` of completions by a person. */
   human: number[];
@@ -122,6 +137,8 @@ export function computeDwell(log: EventLog, charter: ProcessCharter): DwellRepor
   const tallies = new Map<string, StepTally>(nodes.map((n) => [n.id, newTally()]));
 
   const gateDwell: number[] = [];
+  /** Automated completions that recorded a duration, over every claim (measured or not). */
+  let automatedCompletions = 0;
   let decided = 0;
   let open = 0;
   let infoLoops = 0;
@@ -136,6 +153,8 @@ export function computeDwell(log: EventLog, charter: ProcessCharter): DwellRepor
     let releasedAt: number | undefined;
     let waiting = false;
     let suspendedAt: number | undefined;
+    /** This claim's automated durations, held back until the claim is known to have run on a moving clock. */
+    const automatedHere: { tally: StepTally; durationMs: number }[] = [];
 
     for (const ev of ordered) {
       const at = timeOf(ev.at);
@@ -159,7 +178,8 @@ export function computeDwell(log: EventLog, charter: ProcessCharter): DwellRepor
           if (tally) {
             tally.executions += 1;
             if (typeof ev.durationMs === "number" && Number.isFinite(ev.durationMs) && ev.durationMs >= 0) {
-              (ev.resourceType === "human" ? tally.human : tally.automated).push(ev.durationMs);
+              if (ev.resourceType === "human") tally.human.push(ev.durationMs);
+              else automatedHere.push({ tally, durationMs: ev.durationMs });
             }
           }
           if (gate && waiting) {
@@ -197,6 +217,11 @@ export function computeDwell(log: EventLog, charter: ProcessCharter): DwellRepor
       }
     }
 
+    // All-zero automated durations are the mark of a clock that did not move inside this claim's runs: they are
+    // artefacts, not measurements, and must not be pooled with claims that ran on a real clock.
+    automatedCompletions += automatedHere.length;
+    if (automatedHere.some((sample) => sample.durationMs > 0)) for (const sample of automatedHere) sample.tally.automated.push(sample.durationMs);
+
     if (waiting) open += 1;
     if (repeated.size > 0) reworkCases += 1;
     for (const step of repeated) {
@@ -205,14 +230,14 @@ export function computeDwell(log: EventLog, charter: ProcessCharter): DwellRepor
     }
   }
 
-  const automated = [...tallies.values()].flatMap((t) => t.automated);
-  const frozen = automated.length > 0 && automated.every((d) => d === 0);
+  // Frozen: automated steps completed, and not one claim recorded a non-zero automated duration.
+  const frozen = automatedCompletions > 0 && [...tallies.values()].every((t) => t.automated.length === 0);
 
   const steps: StepDwell[] = nodes.map((node) => {
     const t = tallies.get(node.id) ?? newTally();
     // The human step reports time a person took; a pass decided by the straight-through policy is an execution
-    // without a processing sample. Automated completions are unmeasured on a frozen clock.
-    const samples = node.agent === "human" ? t.human : frozen ? t.human : [...t.automated, ...t.human];
+    // without a processing sample. `automated` holds measured durations only (none at all on a frozen clock).
+    const samples = node.agent === "human" ? t.human : [...t.automated, ...t.human];
     return {
       step: node.id,
       agent: node.agent,

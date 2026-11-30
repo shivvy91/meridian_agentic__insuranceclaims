@@ -12,20 +12,23 @@
  *              gate enforces that no control declares are listed (warn).
  *  provenance  no placeholder text; every version after the baseline names an accepted amendment with a resolver.
  *  integrity   the active document equals its version snapshot; changelog versions are unique and continuous; each
- *              amendment in the changelog has its `charter.version.bumped` event on the ledger.
+ *              amendment in the changelog has its `charter.version.bumped` event on the ledger, and (for the active
+ *              document) the ledger records no version bump that the changelog lacks.
  *
  * What it cannot tell you: whether a control is the right control, whether a cited section says what the control
- * says, or whether the process is a good one. The integrity check catches an at-rest edit of the active document;
- * it does not catch someone who rewrites the active document and its snapshot together, and it does not make the
- * pipeline fail closed (the pipeline never calls it).
+ * says, or whether the process is a good one. The integrity checks catch an at-rest edit of the active document and
+ * an at-rest rollback of it to an earlier published version (the ledger still holds the later version's bump). They
+ * do not catch someone who rewrites the active document and its snapshot together, or who also removes the bump
+ * events (that breaks the ledger's hash chain, which the ledger verification reports, not this check), and they do
+ * not make the pipeline fail closed (the pipeline never calls them).
  *
  * Pure: no clock, no I/O.
  */
 import { bumpMinor, charterThresholds } from "@/agents/assayer/charter";
 import type { AuditEvent, CharterAmendment, CharterControl, CharterEdge, CharterNode, FinenessCheck, FinenessReport, ProcessCharter, RoutingThresholdKey } from "@/core/types";
-import { GATE_RULES, THRESHOLD_CONTROL_IDS, controlEnforcement } from "./control-coverage";
+import { GATE_RULES, THRESHOLD_CONTROL_IDS, controlEnforcement, isThresholdControl } from "./control-coverage";
 import { canonicalize } from "./dossier/canonical";
-import { isCataloguedReference } from "./hallmarks";
+import { citesOutsideRegistry, isCataloguedReference } from "./hallmarks";
 
 export interface FinenessContext {
   /** Published snapshots by version (`version:<v>` documents). */
@@ -72,6 +75,8 @@ export const FINENESS_QUESTIONS: Readonly<Record<FinenessCheckId, string>> = {
   "provenance.amendment_resolver": "Every version after the baseline names an accepted amendment with a resolver.",
   "integrity.active_matches_snapshot": "The active charter document equals the snapshot of its version.",
   "integrity.changelog_continuous": "Changelog versions are unique, in sequence, and end at the charter's version.",
+  // Also fails, for the active document, when the ledger holds a version bump the changelog lacks (an at-rest rollback);
+  // the sentence is unchanged because it is printed in every generated procedure and so is part of its hash.
   "integrity.bumps_on_ledger": "Every amendment in the changelog has its version-bump event on the audit ledger.",
 };
 
@@ -194,7 +199,7 @@ function controlChecks(charter: ProcessCharter): FinenessCheck[] {
   const slaUncited = sla.filter((c) => !isCataloguedReference(c.regulatoryRef)).map((c) => c.id);
 
   // The reference text itself is not echoed: a generated document never prints a reference the registry lacks.
-  const outside = controls.filter((c) => typeof c.regulatoryRef === "string" && c.regulatoryRef.trim() !== "" && !isCataloguedReference(c.regulatoryRef)).map((c) => c.id);
+  const outside = controls.filter((c) => citesOutsideRegistry(c.regulatoryRef)).map((c) => c.id);
 
   const governed = Object.keys(charterThresholds(charter)) as RoutingThresholdKey[];
   const missingThresholdControls = governed.filter((key) => !ids.has(THRESHOLD_CONTROL_IDS[key])).map((key) => `${key} (expects ${THRESHOLD_CONTROL_IDS[key]})`);
@@ -235,7 +240,7 @@ function controlChecks(charter: ProcessCharter): FinenessCheck[] {
       declaredOnly.length > 0 ? "warn" : "pass",
       declaredOnly,
       declaredOnly.length > 0
-        ? `${plural(declaredOnly.length, "control")} of ${controls.length} ${declaredOnly.length === 1 ? "is" : "are"} declared-only: the charter states ${declaredOnly.length === 1 ? "it" : "them"} and no evaluator checks a claim against ${declaredOnly.length === 1 ? "it" : "them"}.`
+        ? `${plural(declaredOnly.length, "control")} of ${controls.length} ${declaredOnly.length === 1 ? "is" : "are"} declared-only: the charter states ${declaredOnly.length === 1 ? "it" : "them"} and no evaluator checks a claim against ${declaredOnly.length === 1 ? "it" : "them"}.${declaredOnly.some(isThresholdControl) ? " A governed-threshold control among them is applied by routing to every claim; what it lacks is a conformance evaluator." : ""}`
         : "Every control is replayed by the conformance check.",
     ),
     check(
@@ -372,6 +377,20 @@ function integrityChecks(charter: ProcessCharter, ctx: FinenessContext): Finenes
   const unpublished = withAmendment.length - published.length;
   const noEvent = published.filter((e) => !bumped.has(`${e.proposalId}|${e.version}`)).map((e) => `v${e.version}: ${e.proposalId}`);
 
+  // The other direction, for the active document only: a version the ledger says was published and the changelog
+  // does not list. That is what an at-rest rollback looks like: the active document is replaced by an earlier
+  // snapshot (so it equals that snapshot and its changelog is continuous) while the ledger still holds the bump.
+  const listed = new Set(versions);
+  const notInChangelog: string[] = [];
+  if (ctx.isActive) {
+    for (const key of bumped) {
+      const at = key.lastIndexOf("|");
+      const to = key.slice(at + 1);
+      if (!listed.has(to)) notInChangelog.push(`v${to}: ${key.slice(0, at)} is on the ledger and not in the changelog`);
+    }
+  }
+  const ledgerProblems = [...noEvent, ...notInChangelog];
+
   return [
     snapshotCheck,
     check(
@@ -382,13 +401,17 @@ function integrityChecks(charter: ProcessCharter, ctx: FinenessContext): Finenes
     ),
     check(
       "integrity.bumps_on_ledger",
-      noEvent.length > 0 ? "fail" : "pass",
-      noEvent,
-      noEvent.length > 0
-        ? `${plural(noEvent.length, "amendment version")} in the changelog ${noEvent.length === 1 ? "has" : "have"} no charter.version.bumped event on the audit ledger.`
-        : published.length === 0
-          ? `No published amendment version to look for on the ledger${unpublished > 0 ? ` (${plural(unpublished, "unpublished version")} not checked)` : ""}.`
-          : `${plural(published.length, "amendment version")} found on the ledger${unpublished > 0 ? ` (${plural(unpublished, "unpublished version")} not checked)` : ""}.`,
+      ledgerProblems.length > 0 ? "fail" : "pass",
+      ledgerProblems,
+      notInChangelog.length > 0
+        ? `The audit ledger records ${plural(notInChangelog.length, "version bump")} that the active charter's changelog does not list: the active document is older than the last version the ledger says was published (rolled back at rest, outside an amendment).${
+            noEvent.length > 0 ? ` Also, ${plural(noEvent.length, "amendment version")} in the changelog ${noEvent.length === 1 ? "has" : "have"} no charter.version.bumped event.` : ""
+          } This check reads; it does not stop the pipeline from using the document.`
+        : noEvent.length > 0
+          ? `${plural(noEvent.length, "amendment version")} in the changelog ${noEvent.length === 1 ? "has" : "have"} no charter.version.bumped event on the audit ledger.`
+          : published.length === 0
+            ? `No published amendment version to look for on the ledger${unpublished > 0 ? ` (${plural(unpublished, "unpublished version")} not checked)` : ""}.`
+            : `${plural(published.length, "amendment version")} found on the ledger${unpublished > 0 ? ` (${plural(unpublished, "unpublished version")} not checked)` : ""}.`,
     ),
   ];
 }

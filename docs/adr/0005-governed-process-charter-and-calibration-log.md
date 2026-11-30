@@ -60,6 +60,19 @@ stored as an extension property `thresholds` on the persisted charter. `effectiv
 **stricter**, the operator configuration or the charter. Governance can therefore lower the auto-approve ceiling or the fraud-score
 maximum, but never loosen them past what the operator configured.
 
+**A threshold amendment is re-checked at acceptance, not only when it was proposed.** Two amendments on the same threshold can both
+be valid tightenings when they are filed (for example $5,000 → $2,500 and $5,000 → $1,000). Once the stricter one is accepted, accepting
+the other would loosen the routing in force back to $2,500, and its changelog entry would name the wrong previous value. So
+`resolveAmendment` calls `assertThresholdStillTightens` for every `adjust_threshold` change, inside the governance lock, against the
+charter as it stands at that moment. If the charter already governs that threshold at a value **equal to or stricter than** the
+amendment's `to`, the acceptance is refused with a `ConflictError` (**409**, "… is stale …"). No version is published, no
+`charter.amendment.resolved` or `charter.version.bumped` event is appended, and the amendment stays `proposed` so that a person can
+reject it (and file a new one if a change is still wanted). One event can precede the refusal: when a proving run for the amendment
+was recorded at the active charter version, the runtime appends its `charter.amendment.proving_cited` citation before the acceptance
+is attempted. A threshold the charter does not govern yet is not re-checked
+here, because filing already compared it with the routing in force and routing takes the stricter of configuration and charter anyway.
+Regression test: [`tests/insights/stale-threshold-amendment.test.ts`](../../tests/insights/stale-threshold-amendment.test.ts).
+
 A per-database governance lock (`withGovernanceLock`) serializes proposal merges and resolutions.
 
 ## Consequences
@@ -101,9 +114,9 @@ A per-database governance lock (`withGovernanceLock`) serializes proposal merges
 
 ## Code references
 
-- [`src/agents/assayer/charter.ts`](../../src/agents/assayer/charter.ts): `DEFAULT_PROCESS_CHARTER`, `CONTROL_IDS`, `getActiveCharter`, `getCharterVersion`, `effectiveRouting`, `applyCharterChange`, `resolveAmendment`, `withGovernanceLock`
+- [`src/agents/assayer/charter.ts`](../../src/agents/assayer/charter.ts): `DEFAULT_PROCESS_CHARTER`, `CONTROL_IDS`, `getActiveCharter`, `getCharterVersion`, `effectiveRouting`, `applyCharterChange`, `assertThresholdStillTightens`, `resolveAmendment`, `withGovernanceLock`
 - [`src/agents/assayer/conformance.ts`](../../src/agents/assayer/conformance.ts): `checkConformance`
 - [`src/agents/assayer/grading.ts`](../../src/agents/assayer/grading.ts): `DIMENSION_WEIGHTS`, `letterFor`, `routeForDecision`, `computeRuleGrade`, `gradeClaim`
 - [`src/agents/assayer/calibration-log.ts`](../../src/agents/assayer/calibration-log.ts): `compareDecision`, `proposalBlueprint`, `recordHumanDecision`
 - [`src/agents/assayer/overlay.ts`](../../src/agents/assayer/overlay.ts): `buildCharterOverlay`, `aggregateConformance`
-- Tests: [`tests/agents/assayer.test.ts`](../../tests/agents/assayer.test.ts), [`tests/e2e/scenarios.test.ts`](../../tests/e2e/scenarios.test.ts)
+- Tests: [`tests/agents/assayer.test.ts`](../../tests/agents/assayer.test.ts), [`tests/e2e/scenarios.test.ts`](../../tests/e2e/scenarios.test.ts), [`tests/insights/stale-threshold-amendment.test.ts`](../../tests/insights/stale-threshold-amendment.test.ts)

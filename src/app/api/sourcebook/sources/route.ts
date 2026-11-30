@@ -18,12 +18,21 @@ const addSourceSchema = z.strictObject({
 
 /**
  * GET /api/sourcebook/sources[?include=text] — source documents, oldest first. Each entry is the document's
- * metadata (id, title, kind, chars, sha256, addedBy, addedAt, synthetic); the text is included only on request.
+ * metadata (id, title, kind, chars, sha256, addedBy, addedAt, synthetic) and is open like every other list.
+ *
+ * `?include=text` adds the full pasted text and is behind the admin guard: a pasted document is somebody's internal
+ * memo or interview notes, and the guard is what keeps it from any caller who can reach the port (and, being the
+ * same-origin check too, from a page on another site reading it through a signed-in browser). Any other `include`
+ * is a 400, decided before the guard and the store.
  */
 export async function GET(req: Request): Promise<Response> {
   try {
     const include = new URL(req.url).searchParams.get("include");
     if (include !== null && include !== "text") throw new ValidationError('include must be "text" when given', [{ path: "include", message: "unsupported value" }]);
+    if (include === "text") {
+      const denied = requireAdmin(req);
+      if (denied) return denied;
+    }
     const sources = await getMeridian().listSources();
     return json({ count: sources.length, sources: include === "text" ? sources : sources.map(summarizeSource) });
   } catch (err) {

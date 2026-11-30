@@ -190,7 +190,9 @@ export function computeCharterLayout(charter: ProcessCharter, order: readonly St
     const start = { x: from.x + from.width, y: from.y + from.height / 2 };
     const end = { x: to.x, y: to.y + to.height / 2 };
     const span = to.column - from.column;
-    const labelText = edge.condition?.trim() || undefined;
+    // A stored charter can be edited at rest; a non-text condition is shown as text rather than taking the page down.
+    const condition: unknown = edge.condition;
+    const labelText = (typeof condition === "string" ? condition : condition == null ? "" : String(condition)).trim() || undefined;
 
     if (span === 1) {
       // Adjacent columns: an S-curve that stays inside the node-free gutter between them.

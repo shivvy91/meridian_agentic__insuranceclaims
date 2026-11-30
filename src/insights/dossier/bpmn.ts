@@ -21,7 +21,7 @@ import { CANONICAL_STEP_ORDER } from "@/agents/assayer/charter";
 import { computeCharterLayout } from "@/components/charter/layout";
 import type { CharterControl, CharterEdge, CharterNode, ProcessCharter } from "@/core/types";
 import { ENFORCEMENT_LABEL, controlEnforcement, enforcementNote } from "../control-coverage";
-import { isCataloguedReference } from "../hallmarks";
+import { citesOutsideRegistry, isCataloguedReference } from "../hallmarks";
 import { WARRANT_LABEL, stepWarrant } from "../warrants";
 import { GENERATED_NOTE, canonicalCharterHash, printableLine } from "./canonical";
 import type { DossierContext } from "./index";
@@ -49,6 +49,11 @@ function xmlComment(value: unknown): string {
 function slug(value: unknown): string {
   const s = String(value ?? "").replace(/[^A-Za-z0-9_]/g, "_");
   return s === "" ? "x" : s;
+}
+
+/** A flow's condition as text; "" for none (null included). Mirrors `text()` of the canonical form. */
+function conditionText(value: unknown): string {
+  return typeof value === "string" ? value : value === undefined || value === null ? "" : String(value);
 }
 
 /* ───────────────────────────── Geometry ───────────────────────────── */
@@ -104,7 +109,11 @@ interface Flow {
 export function renderBpmn(charter: ProcessCharter, ctx: DossierContext): string {
   const nodes: CharterNode[] = Array.isArray(charter.nodes) ? charter.nodes : [];
   const declared = new Set(nodes.map((n) => n.id as string));
-  const edges: CharterEdge[] = (Array.isArray(charter.edges) ? charter.edges : []).filter((e) => declared.has(e.from) && declared.has(e.to) && e.from !== e.to);
+  // A stored charter is data at rest: a condition that is not text (an at-rest edit) is read as text, by the same rule
+  // as the canonical form, so neither the layout nor a flow name is handed a number, a boolean or an object.
+  const edges: CharterEdge[] = (Array.isArray(charter.edges) ? charter.edges : [])
+    .filter((e) => declared.has(e.from) && declared.has(e.to) && e.from !== e.to)
+    .map((e) => (e.condition === undefined || typeof e.condition === "string" ? e : { ...e, condition: conditionText(e.condition) }));
   // The layout reads nodes and edges as arrays; hand it the defensively read ones.
   const layout = computeCharterLayout({ ...charter, nodes, edges }, CANONICAL_STEP_ORDER);
   const laneBox = new Map(layout.lanes.map((l) => [l.name as string, l]));
@@ -242,7 +251,8 @@ export function renderBpmn(charter: ProcessCharter, ctx: DossierContext): string
     const controls: CharterControl[] = Array.isArray(node.controls) ? node.controls : [];
     controls.forEach((c, i) => {
       const note = enforcementNote(c.id);
-      const reference = c.regulatoryRef === undefined || c.regulatoryRef.trim() === "" ? "" : isCataloguedReference(c.regulatoryRef) ? ` (${c.regulatoryRef})` : " (reference withheld: not in the regulatory registry)";
+      // Read as unknown: a stored reference that is not text is not a registry entry, and is withheld like any other.
+      const reference = isCataloguedReference(c.regulatoryRef) ? ` (${c.regulatoryRef})` : citesOutsideRegistry(c.regulatoryRef) ? " (reference withheld: not in the regulatory registry)" : "";
       annotations.push({
         id: unique(`Annotation_${n + 1}_${i + 1}`),
         text: `${c.id} [${c.kind}; ${ENFORCEMENT_LABEL[controlEnforcement(c.id)]}${note ? `: ${note}` : ""}] ${c.description}${reference}`,

@@ -253,16 +253,20 @@ files are regenerated on the server, never uploaded. One `charter.dossier.publis
 version, the canonical hash, the stamp and each file's SHA-256 and byte count. Nothing else is written and the charter
 is not changed. A draft can be published and is recorded as a draft.
 
-**Body** (route-local, strict): `{ "publishedBy": string (1–120), "version"?: string (1–32), "canonicalSha256"?: string (64 lowercase hex) }`.
+**Body** (route-local, strict): `{ "publishedBy": string (1–120), "version"?: string (1–32), "canonicalSha256"?: string (64 lowercase hex), "shown"?: { "stamp"?: "draft" | "final", "files"?: [{ "format", "sha256" }] } }`.
 `canonicalSha256` is the hash the publisher was shown; when given, publishing is refused if the stored charter no
-longer matches it.
+longer matches it. The canonical hash covers the charter only, while the stamp and the procedure also depend on the
+Fineness Check and the routing in force, so a caller that showed a person the stamp and file hashes sends them as
+`shown`: publishing is then refused if the dossier generated now differs, and what is recorded is what that person
+saw. `shown` is compared and discarded, never recorded.
 
 **201** `{ "manifest": DossierManifest, "message": "Dossier for charter v… recorded on the audit ledger as FINAL|DRAFT (…). The ledger holds the file hashes, not the files." }`,
 where `DossierManifest` is `{ charterVersion, canonicalSha256, stamp: "draft" | "final", files: { format, sha256, bytes }[] }`
 ([types](../../src/core/types.ts)).
 
 **Errors:** 400 (missing or blank `publishedBy`, an unknown key, a malformed hash, wrong content type, malformed JSON) ·
-404 `"Charter version … not found"` · 409 when `canonicalSha256` is given and the stored charter no longer matches it ·
+404 `"Charter version … not found"` · 409 when `canonicalSha256` is given and the stored charter no longer matches it,
+or when `shown` is given and the dossier generated now differs from it ·
 admin-guard errors (the guard runs before the body or the store is read).
 
 ```bash

@@ -312,3 +312,124 @@ the ledger, specified in [BUILD_SPEC.md](BUILD_SPEC.md). Modules were then imple
 end to end, and reviewed. The documentation, evaluation harness and safety layer were added the same way. The
 contracts-first discipline is what made parallel implementation workable: every module could be built and tested
 against stable interfaces before the others existed.
+
+## Process Insights: how this phase went
+
+The second phase added [Process Insights](insights/README.md): nine features over the same governed record. They
+are process-mining measurements of the agents' runs, a replay of past routing before a charter change, documents
+generated from a charter version, and a Sourcebook that drafts findings from pasted documents. This section covers
+how the phase was designed and built, what the first full cohort run produced, what the reviews found, and what was
+left out on purpose.
+
+### A design grounded in research that could only be read as excerpts
+
+A research sweep mapped what commercial process-intelligence tooling and the process-mining field document. Direct
+page fetches were blocked, so every source was read as a search-result excerpt. That shaped the docs. The
+[capability table](insights/README.md#what-this-does-and-does-not-mirror) grades each capability by how strongly the
+sources support it (documented by a vendor, press or analysts, vendor claim only, general industry practice). Nothing
+from the sources is quoted, and no feature is said to mirror something the sources do not show. Two results mattered
+most. Replay of past cases against a proposed change, which the Proving Run implements for routing, rests on a vendor
+blog and an executive post only. And no source showed commercial tooling grading or conformance-checking individual
+agent runs, which Meridian already did on every claim.
+
+### Document drafting: cut, then restored with stricter guardrails
+
+The design lead cut document-driven drafting. It was the only feature that needed an LLM task, its offline
+simulation would be keyword matching, and it was the largest item. The orchestrating lead agent restored it as the
+[Sourcebook](insights/sourcebook.md), working to the owner's brief that this phase should show process-intelligence
+features and because building the process model from documents is the most prominently documented capability of this
+product class. The governance around the extractor became the point, not the extractor
+itself:
+
+- the same checks run in code whichever drafter wrote the findings, model or rule-based extractor. The quotation must
+  be in the document, every number in the statement must be in the quotation, a regulatory reference comes only from
+  the registry, the text is screened, and duplicates, bounds and prompt injection are checked;
+- a finding can only ever become a declared control, never a threshold change;
+- two human steps stand between a document and the charter: a person files the finding, and a named person accepts
+  the amendment;
+- the offline extractor is labelled "rule-based" wherever it appears, and the docs say there is no interview agent, no
+  recording and no upload.
+
+### Seven packages in parallel against a pinned contract
+
+A contract phase landed every shared type, the 15 new facade methods, three collections and stub modules with their
+final signatures. A type-identity test (`tests/insights/contract-types.test.ts`) pins them, so a renamed field or a
+changed stub signature fails the typecheck instead of breaking another package. Seven packages then built the nine
+features in parallel. Each package owned disjoint files and shipped its own tests and feature doc. An integration pass
+wired the sidebar, the demo sections, `npm run cohort` and an end-to-end test. Usage limits interrupted the build
+several times, and each time it resumed from the plan, the notes and the build reports kept on disk, not from memory.
+
+### The first full cohort run
+
+*From `npm run cohort` (seed 7, two waves) during integration on 2026-11-30. A re-run after the correctness fixes
+gave the same figures, plus the proving-run note described below.*
+
+| Measure | Result |
+|---|---|
+| Seeding | 70 claims, 58 scripted reviews, 41 daily SLA sweeps, 3 payout reversals, 59.5 s |
+| Gate outcomes | 19 straight-through, 13 approved by a reviewer, 5 adjusted, 29 denied, 4 still waiting; 11 had an information request first |
+| Trace Register | 1,453 events; all 70 cases ledger-backed |
+| Worked Paths | 7 variants. Most common path among closed claims: 20 of 66. One step order the charter does not declare, `compliance_close → payment` (3 traversals): the three planted payout reversals |
+| Dwell | Automated processing time not measured (simulated clock). Review-gate dwell median 3.0 days, 90th percentile 21.0 days, over 47 decided waits |
+| Deviation Drivers | Reviewer overrides (5 of 47) lean towards recommended payouts over $5,000 (5 of 8 against 0 of 39): the planted betterment adjustments, recovered |
+| Proving Run | What-if, straight-through limit $2,500 → $1,250: 10 of 16 straight-through claims would have gone to a person; 70 of 70 replayed, 0 baseline mismatches. The betterment `add_control` amendment: not measurable by replay |
+| Version Cohorts | v1.0.0 against v1.1.0, 35 graded claims each: straight-through 11 of 35 (31%) against 8 of 35 (23%). Proving run PRV-001 had predicted 3 of 11 would go to a person. Wave B repeats wave A's inputs, so this agreement is expected by construction |
+| Charter Dossier | v1.2.0 stamped final: 15 checks, none failing, 3 warnings; 16 controls, 9 replayed, 7 declared-only |
+| Sourcebook | 2 synthetic documents; the rule-based extractor kept 21 findings (19 new, 2 already covered by existing controls) and rejected 1 (invalid step). One was filed as `AMD-SRC.INTAKE-001` and left proposed |
+| Ledger | 3,592 events, hash chain intact |
+
+These numbers show that the measurements work end to end on 70 claims and that the views recover what was planted.
+They say nothing about real claims. The reviewer behaviour is authored, and every planted effect is listed in the
+banner.
+
+### What the reviews found, and how each was fixed
+
+A correctness review and a security review ran after integration. The correctness review found three defects that
+matter for the story:
+
+- **A stale threshold amendment could loosen routing (high).** Suppose two impact-study amendments were filed, each
+  a valid tightening at the time: $5,000 → $2,500 and $5,000 → $1,000. After the stricter one was accepted, the
+  other could still be accepted. That raised the limit in force from $1,000 back to $2,500, wrote a changelog entry
+  that misstated the previous value, and cited a proving run that itself said "would loosen". Filing checked
+  tightening; acceptance did not. **Fix:** acceptance now re-checks every threshold amendment against the charter as
+  it stands (`assertThresholdStillTightens` in `src/agents/assayer/charter.ts`). A stale one is refused with 409 and
+  stays proposed for a person to reject (`tests/insights/stale-threshold-amendment.test.ts`).
+- **The frozen-clock mix-up (medium).** The dwell analysis decided "simulated clock" or "measured" for the whole
+  store. One live claim with real durations was enough to make every simulated claim's 0 ms durations count as
+  measurements. With three simulated claims and one live one, every step read "median 0 ms" under "measured", and an
+  existing test had pinned that rule. **Fix:** the rule is now applied claim by claim, the caveat says how many
+  completions were measured, and the test was rewritten, with three regression tests added. The cohort and demo
+  output did not change, because their clocks are frozen throughout.
+- **The unexplained 16 versus 19 (medium).** The cohort summary and Worked Paths counted 19 straight-through claims,
+  but the proving run reported 16 "before". Both were right. "Before" is a replay under the routing in force now
+  (v1.1.0, limit $2,500), and three wave-A claims had gone straight through under v1.0.0 with payouts between $2,500
+  and $5,000. The run did not say so. **Fix:** the run now also routes each claim under the version it was graded
+  under, and adds a note when that differs from "before".
+
+It also fixed three smaller issues, each with a regression test. A cohort with many seeding errors wrote a marker its
+own reader rejected (errors are now capped at 40 listed plus a count). The event-log summary sorted charter versions
+as text (it now uses semver order). A seeding failure after the store was wiped left synthetic claims with no cohort
+label (a provisional marker is now written right after the wipe). The review also recomputed figures that looked
+inconsistent at first sight and found them correct, for example payment showing 40 runs but 69 waits, because a
+skipped payment still records a start. The security review's hardening tests are in
+`tests/insights/review-security.*.test.ts` and `tests/redteam/insights-sourcebook-hardening.test.ts`.
+
+### What was deliberately left out, and why
+
+- **Rules induced from conformance patterns.** With honest data there are almost no conformance deviations, so a
+  support threshold could only be reached by planting the finding. Repeated human corrections already merge into one
+  amendment with an evidence count.
+- **A separate agent scorecard.** It would duplicate the per-agent grading scores and the AI Operations page.
+- **A yield or ROI statement.** No cost data is recorded, and no vendor ROI method was found to compare with.
+- **Drift alerts.** They were folded into Version Cohorts, with a 30-claim floor, no change-point test and no
+  alerting.
+- **A fail-closed charter seal.** It would change gate behaviour inside the governed pipeline. The known gap (an
+  unreadable active charter is silently replaced by the default) is detected read-only by the Fineness Check and left
+  as a follow-up.
+- **A prebuilt process library with benchmarks.** It would mean inventing the library's content.
+- **An interview agent, screen recording and file upload.** The Sourcebook takes pasted text, and the docs say so.
+- **DMN, object-centric event logs, generative-AI telemetry conventions and predictive monitoring.** Each is either
+  unnecessary for one process with one case id per claim, unstable, or impossible to support honestly with 70
+  synthetic cases.
+- **A faster or larger cohort.** Every ledger append rewrites the audit file, so seeding cost grows roughly
+  quadratically. The cohort is capped at about 70 claims instead of changing the ledger in this phase.

@@ -67,7 +67,7 @@ control with its resolver, and the warrants table.
 | `provenance.amendment_resolver` | a version after the baseline does not name an accepted amendment with a resolver | fail; warn for a version that is not published yet |
 | `integrity.active_matches_snapshot` | the active document differs from the `version:<v>` snapshot of its version, or that snapshot is missing | fail (active charter only) |
 | `integrity.changelog_continuous` | changelog versions are not unique, not consecutive minor versions, or do not end at the charter's version | fail |
-| `integrity.bumps_on_ledger` | a published amendment version has no `charter.version.bumped` event for that amendment and version | fail |
+| `integrity.bumps_on_ledger` | a published amendment version has no `charter.version.bumped` event for that amendment and version; or, for the active charter, the ledger holds a version bump the changelog does not list (the active document was rolled back at rest to an earlier snapshot) | fail |
 
 The **shipped charter** passes with three warnings and is stamped final:
 
@@ -149,8 +149,10 @@ payout while a claim waiting at the gate has none.
 - **Baseline controls have no named verifier.** They were seeded with the charter and are shown as unattested. Only
   a control written by an accepted amendment has a verifier, and that verifier is whoever the amendment record names;
   the POC has no per-user authentication behind that name.
-- **The integrity check reads; it does not guard.** It catches an edit of the active document at rest. It does not
-  catch someone who rewrites the active document and its snapshot together, and it does not make the pipeline fail
+- **The integrity check reads; it does not guard.** It catches an edit of the active document at rest, and a
+  rollback of it to an earlier published version (the ledger still holds the later bump). It does not catch someone
+  who rewrites the active document and its snapshot together, or who also removes the bump events (that breaks the
+  ledger's hash chain, which ledger verification reports, not this check), and it does not make the pipeline fail
   closed: the pipeline never calls it. Separately, `getActiveCharter` republishes the default charter when the active
   document is unreadable, and nothing here changes that. Failing closed is a follow-up that needs its own decision
   record.

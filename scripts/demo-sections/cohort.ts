@@ -3,7 +3,7 @@
  * and never seeds (seeding resets the store; `npm run cohort` does that on purpose, the demo must not).
  */
 import type { ClaimRecord } from "@/core/types";
-import { COHORT_ERROR_PREFIX, cohortErrors } from "@/insights/cohort";
+import { COHORT_ERROR_PREFIX, cohortErrorCount, cohortErrors } from "@/insights/cohort";
 import { MIN_RATE_N, formatShare, isSyntheticClaim } from "@/insights/format";
 import type { DemoSection } from "./io";
 
@@ -94,7 +94,8 @@ export const demoSection: DemoSection = async (meridian, io) => {
   }
   if (errors.length > 0) {
     io.line("");
-    io.line(`${errors.length} seeding error(s):`);
+    const count = cohortErrorCount(cohort);
+    io.line(`${count} seeding error(s)${count > errors.length ? " (the notes list the first ones and count the rest)" : ""}:`);
     for (const e of errors) wrap(e).forEach((line, i) => io.line(`${i === 0 ? "✗" : " "} ${line}`));
   }
 };

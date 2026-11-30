@@ -1,6 +1,7 @@
 // Import the runtime first: it loads the agent registry, which must be the root of the agent import
 // graph (see src/core/runtime.ts) before anything else from that graph is evaluated.
 import { getMeridian } from "@/core/runtime";
+import { uriComponent } from "@/insights/dossier";
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactElement } from "react";
@@ -62,7 +63,7 @@ const plural = (n: number, one: string, many: string) => `${whole.format(n)} ${n
 const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 const draftEndpoint = (sourceId: string) => `/api/sourcebook/sources/${encodeURIComponent(sourceId)}/draft`;
 const fileEndpoint = (runId: string, findingId: string) => `/api/sourcebook/drafts/${encodeURIComponent(runId)}/findings/${encodeURIComponent(findingId)}/file`;
-const amendmentHref = (id: string) => `/charter#proposal-${encodeURIComponent(id)}`;
+const amendmentHref = (id: string) => `/charter#proposal-${uriComponent(id)}`;
 const anchor = (prefix: string, id: string) => `${prefix}-${id.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 
 function SourcebookStyles(): ReactElement {
@@ -73,7 +74,11 @@ function SourcebookStyles(): ReactElement {
   );
 }
 
+// The source table scrolls sideways on a narrow screen: the same rule as the shared ins-scroll (InsightStyles), kept in this
+// page's own sheet so the page ships one stylesheet whether or not the cohort banner renders.
 const SOURCEBOOK_CSS = `
+.sb-scroll { position: relative; container-type: inline-size; }
+.sb-scroll > table > caption { position: sticky; left: 0; max-width: 100cqi; box-sizing: border-box; }
 .sb-caveats { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; max-width: 100ch; line-height: 1.5; }
 .sb-sub { display: block; font-size: 0.78rem; font-weight: 400; color: var(--text-muted); }
 .sb-title { font-size: 0.86rem; font-weight: 600; color: var(--heading); overflow-wrap: anywhere; }
@@ -85,7 +90,7 @@ const SOURCEBOOK_CSS = `
 .sb-table tbody tr:last-child th { border-bottom: 0; }
 .sb-run-head { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .sb-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px 12px; margin: 0; }
-.sb-facts > div { min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); }
+.sb-facts > div { min-width: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel-2); }
 .sb-facts dt.section-title { margin: 0 0 2px; }
 .sb-facts dd { margin: 0; font-size: 0.95rem; font-weight: 600; color: var(--heading); font-variant-numeric: tabular-nums; }
 .sb-step { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 0.9rem; font-weight: 650; color: var(--heading); }
@@ -114,7 +119,7 @@ const SOURCEBOOK_CSS = `
 
 function SourceTable({ sources, latest, runCounts }: { sources: SourceDocument[]; latest: Map<string, DraftingRun>; runCounts: Map<string, number> }): ReactElement {
   return (
-    <div className="table-wrap">
+    <div className="table-wrap sb-scroll">
       <table className="table sb-table">
         <caption>
           {plural(sources.length, "source document", "source documents")}, oldest first. The fingerprint is the first 12 hex characters of the SHA-256 of the stored text.

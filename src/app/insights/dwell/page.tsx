@@ -34,6 +34,8 @@ export default async function DwellPage({ searchParams }: { searchParams?: Searc
 
   const log = buildEventLog(claims, events, charter);
   const report = computeDwell(log, charter);
+  // A store that mixes simulated history with live claims measures only some automated completions.
+  const partlyMeasured = report.clock === "measured" && report.steps.some((s) => s.agent !== "human" && (s.processing?.n ?? 0) < s.executions);
   const cases = log.cases.length;
   const syntheticCases = log.cases.filter((c) => c.attributes.synthetic).length;
   const synthetic = syntheticCases > 0 || cohort.loaded === true;
@@ -96,8 +98,14 @@ export default async function DwellPage({ searchParams }: { searchParams?: Searc
             <div role="listitem">
               <KpiTile
                 label="Clock"
-                value={report.clock === "frozen" ? "Simulated" : "Measured"}
-                hint={report.clock === "frozen" ? "automated processing time not measured" : "processing times as the ledger recorded them"}
+                value={report.clock === "frozen" ? "Simulated" : partlyMeasured ? "Partly measured" : "Measured"}
+                hint={
+                  report.clock === "frozen"
+                    ? "automated processing time not measured"
+                    : partlyMeasured
+                      ? "measured for part of the runs; see the table"
+                      : "processing times as the ledger recorded them"
+                }
               />
             </div>
             <div role="listitem">

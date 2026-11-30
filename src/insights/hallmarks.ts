@@ -33,8 +33,19 @@ export const UNKNOWN_VERSION = "unknown";
 const MDL_902_VALUES: ReadonlySet<string> = new Set(Object.values(MDL_902));
 
 /** Whether a reference is an entry of the regulatory registry (the only references a generated document prints). */
-export function isCataloguedReference(ref: string | undefined): ref is string {
+export function isCataloguedReference(ref: unknown): ref is string {
   return typeof ref === "string" && MDL_902_VALUES.has(ref);
+}
+
+/**
+ * Whether a control cites something the registry does not hold. A stored charter is data at rest, so the value is
+ * read as unknown: nothing (absent, null or blank text) cites nothing, a registry entry is in the registry, and
+ * anything else, text or not, is a reference that cannot be sourced and is never printed.
+ */
+export function citesOutsideRegistry(ref: unknown): boolean {
+  if (ref === undefined || ref === null) return false;
+  if (typeof ref === "string") return ref.trim() !== "" && !MDL_902_VALUES.has(ref);
+  return true;
 }
 
 /** The authority behind a control's reference; undefined when it cites none or one the registry does not hold. */

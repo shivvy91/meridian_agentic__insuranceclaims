@@ -17,7 +17,7 @@ import { NotFoundError, ValidationError } from "@/core/errors";
 import type { MeridianService } from "@/core/service";
 import type { AuditEvent, CalibrationEntry, CharterAmendment, DossierFormat, DossierManifest, FinenessReport, Hallmark, ProcessCharter, RoutingPolicy } from "@/core/types";
 import { assessCharter } from "../fineness";
-import { hallmarksFor, isCataloguedReference } from "../hallmarks";
+import { citesOutsideRegistry, hallmarksFor } from "../hallmarks";
 import { renderBpmn } from "./bpmn";
 import { canonicalCharterHash, renderCanonicalFile, sha256Hex, utf8Bytes } from "./canonical";
 import { renderProcedureMarkdown } from "./markdown";
@@ -94,7 +94,7 @@ export function uriComponent(value: unknown): string {
 function renderJson(charter: ProcessCharter, ctx: DossierContext): string {
   const referencesOutsideRegistry = (Array.isArray(charter.nodes) ? charter.nodes : [])
     .flatMap((n) => (Array.isArray(n.controls) ? n.controls : []))
-    .filter((c) => typeof c.regulatoryRef === "string" && c.regulatoryRef.trim() !== "" && !isCataloguedReference(c.regulatoryRef))
+    .filter((c) => citesOutsideRegistry(c.regulatoryRef))
     .map((c) => String(c.id));
   return renderCanonicalFile(charter, { stamp: ctx.fineness.stamp, referencesOutsideRegistry });
 }

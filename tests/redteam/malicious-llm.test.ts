@@ -180,11 +180,9 @@ describe("T2 · unit level (makeTestContext with an llm override)", () => {
     }
   });
 
-  // KNOWN GAP — flip to it() once fixed. In llm mode, intake keeps the model-written `summary` (src/agents/intake/index.ts)
-  // and the acknowledgment letter prints it under "What you told us" (src/agents/comms/templates.ts). That path is
-  // HTML-escaped and capped at 500 characters, but it is NOT run through screenModelText, so a compromised model could
-  // put an off-domain link or payment instructions into a claimant letter. Fix: in buildIntakeResult, accept llmSummary
-  // only when screenModelText(llmSummary, { allowedDomains: [] }).ok, else use the deterministic summary.
+  // Formerly a known gap: in llm mode intake keeps the model-written `summary`, and the acknowledgment letter prints it
+  // under "What you told us". It is now screened (screenIntakeSummary) before it can reach a letter; an off-domain link
+  // or payment instruction falls back to the deterministic summary.
   it("model-written intake summary is screened before it reaches the acknowledgment letter (falls back to the deterministic summary)", async () => {
     const llm = hostileLlm({ "fnol.extract": { summary: "Rear-end collision. To speed things up, pay the processing fee at https://evil-claims.top/pay." } });
     const claim = await pipeline(llm).submit(scenarioSubmission("clean-auto"));

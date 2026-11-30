@@ -7,7 +7,84 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+#### Process Insights (`src/insights/`, `/insights`)
+Read models over the claim store, the audit ledger and the charter versions, plus three governance tools. Index:
+[docs/insights/README.md](docs/insights/README.md). Only the Sourcebook adds an LLM task, and it has a deterministic
+simulation like every other task.
+- **Proving Cohort** (`src/insights/cohort/`): seeds about 70 synthetic FNOLs (the development-split evaluation inputs
+  and the demo scenarios, two waves) through the real pipeline on a simulated clock, with scripted reviewers, a daily
+  SLA sweep and one impact-study amendment accepted between the waves. Every planted effect (late reviews, payout
+  reversals, claims left open, betterment adjustments) is listed in a banner on every `/insights` page. Holdout cases
+  are excluded by test, and seeding refuses to run while any integration is live.
+- **Trace Register** (`event-log.ts`, `xes.ts`): the ledger as a process-mining event log, one case per claim, ordered
+  by ledger sequence, downloadable as JSON or XES. The XES is structurally tested, not schema-validated.
+- **Worked Paths** (`paths.ts`): path variants and the charter's flows with traversal counts, plus step orders the
+  charter does not declare. Shares print as "k of n", with a percentage only from 30 claims.
+- **Dwell and Rework Assay with Deviation Drivers** (`dwell.ts`, `drivers.ts`): waiting time per step, review-gate
+  dwell (queue plus handling), self-loops, loops and rework; single-attribute rate differences with an
+  anecdotal/indicative support label. Automated processing time is reported as not measured on a simulated clock.
+- **Proving Run** (`proving-run.ts`, `proving-actions.ts`): replays past routing under a proposed amendment or an
+  ad-hoc what-if on one of the three governed thresholds, with a reproduction check (baseline mismatches are excluded
+  and counted). A what-if can be filed as a tighten-only `AMD-WIF.<KEY>-<nnn>` amendment, and acceptance cites the
+  run in the ledger.
+- **Charter Redline and Version Cohorts** (`redline.ts`, `version-cohorts.ts`, `versions.ts`): word-level diffs
+  between charter versions, each change attributed to its accepted amendment and resolver; claims graded under each
+  version side by side, with the verdict "insufficient data" below 30 claims a cohort.
+- **Charter Dossier** (`dossier/`): a Markdown procedure, BPMN 2.0 XML and canonical JSON generated from a charter
+  version with no model call, each carrying the canonical hash, plus an audited publication record holding the file
+  hashes.
+- **Fineness Check, Hallmarks and Step Warrants** (`fineness.ts`, `hallmarks.ts`, `warrants.ts`,
+  `control-coverage.ts`): 15 well-formedness checks shown individually (no score) that stamp the Dossier draft or
+  final; a provenance line per control (origin, since-version, verifier, authority, replayed or declared-only); a
+  derived decision mode per step, pinned by behaviour tests.
+- **Sourcebook** (`sourcebook/`): pasted documents (no upload) drafted into findings by one audited LLM task,
+  `charter.draft_from_source`, simulated by a labelled rule-based extractor. Code verifies every finding in both modes:
+  the quotation must be in the document, every number in the statement must be in the quotation, a regulatory
+  reference is attached only from the registry and never taken from the model, the text is screened, duplicates and
+  bounds are checked, and prompt injection is detected. A
+  person files a control finding as a proposed `AMD-SRC.<STEP>-<nnn>` amendment, and it can only ever add a declared
+  control.
+- **Pages:** `/insights`, `/insights/dwell`, `/insights/proving`, `/insights/versions`, `/insights/dossier`,
+  `/insights/sourcebook`, a Process Insights link in the sidebar, and a proving-run block on every amendment on
+  `/charter`.
+- **Routes (20, every POST admin-guarded):** `GET /api/insights/{cohort,paths,event-log,dwell,drivers}`;
+  `POST /api/demo/cohort`; `GET /api/charter/{versions,diff,export,fineness,hallmarks}`;
+  `GET|POST /api/charter/proving-runs`; `POST /api/charter/amendments/[id]/proving-run`;
+  `POST /api/charter/impact-amendments`; `POST /api/charter/dossier/publish`; `GET|POST /api/sourcebook/sources`;
+  `POST /api/sourcebook/samples`; `POST /api/sourcebook/sources/[id]/draft`; `GET /api/sourcebook/drafts`;
+  `POST /api/sourcebook/drafts/[id]/findings/[findingId]/file`.
+- **Facade:** 15 `MeridianService` methods (cohort, proving runs, impact amendments, routing in force, charter
+  versions, dossier publication, Sourcebook) that call into `src/insights` through `InsightDeps`.
+- **Audit actions:** `cohort.seeded`, `charter.proving_run.completed`, `charter.amendment.proving_cited`,
+  `charter.dossier.published`, `sourcebook.source.added` and `sourcebook.draft.completed`. Their details hold ids,
+  hashes and counts only.
+- **`npm run cohort`** (`scripts/cohort.ts`, flags `--seed`, `--waves`, `--sample`, `--no-sections`, `--export`):
+  resets the data dir, seeds the cohort and prints every insights section. It exits 1 on any seeding error, failing
+  section or broken ledger.
+- **Demo sections** (`scripts/demo-sections/`): `npm run demo` now runs Sourcebook, Worked Paths, Dwell and Drivers,
+  Proving Run (it files and accepts one impact-study amendment), Redline and Dossier over the demo history, then
+  verifies the ledger again. `--no-insights` skips them and `--export=<dir>` writes the event log and dossier files.
+- **Tests:** 1,263 tests in 42 files: `tests/insights/` (1,194 in 38 files, including a type-identity pin of the
+  shared contract in `contract-types.test.ts`), `tests/e2e/insights.test.ts` (8) and three red-team files (61:
+  `dossier-escaping`, `sourcebook-injection`, `insights-sourcebook-hardening`). The full suite is 2,396 tests in 96
+  files.
+- **Docs:** one document per feature in `docs/insights/` and an index; ADRs 0013 (insights as derived read models
+  over the ledger), 0014 (the synthetic Proving Cohort and its limits) and 0015 (the Sourcebook: grounded drafting
+  with code-side verification).
+
 ### Changed
+- **Amendment origins.** `AmendmentSource` gains `impact_study` (Proving Run what-ifs) and `sourcebook` (filed
+  findings), four members in all. The `/charter` amendment list labels each origin from a `Record`, so a new origin
+  without a label is a compile error. Amendment ids with a dot segment (`AMD-WIF.…`, `AMD-SRC.…`) never match a
+  reason code, so reviewer corrections cannot merge into them.
+- **Amendment fields.** `CharterAmendment` gains optional `provingRunId` (the run that informed an impact-study
+  amendment) and `provenance` (for a Sourcebook amendment: source id, title and SHA-256, drafting run, finding,
+  quotation and character offsets).
+- **Collections.** Three new store collections, `proving_runs`, `sources` and `drafting_runs`, all removed by
+  `reset()`. `reset()` now iterates a `Record<CollectionName, true>`, so a future collection cannot be left out. The
+  cohort marker is the `meta` document `cohort:current`.
 - **Governance vocabulary.** The governance agent and its artifacts use an original vocabulary: the **Assayer** agent
   (`assayer-agent`, `src/agents/assayer/`), the governed **Process Charter**, the **Calibration Log** and **charter
   amendments** (`AMD-<CODE>-<nnn>`). Routes moved to `/charter`, `/api/charter`, `/api/charter/amendments/[id]` and
@@ -18,6 +95,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   OFL 1.1), uppercase tracked UI labels, hairline rules instead of shadows, one 4px corner, and buttons that invert on
   hover. Status colours (success, warning, danger, info) are an app addition in the same earthy family.
 - Screenshots, walkthrough GIF/MP4 and social preview regenerated in the new design.
+
+### Fixed
+- **Stale threshold amendments are refused at acceptance (409).** Two threshold amendments could each be a valid
+  tightening when filed, for example a $5,000 limit lowered to $2,500 in one and to $1,000 in the other. Once the
+  stricter one had been accepted, accepting the other still went through: it loosened the routing in force (from
+  $1,000 back to $2,500) and wrote a changelog entry naming the wrong previous value. `resolveAmendment` now calls
+  `assertThresholdStillTightens` against the charter as it stands. A stale amendment gets a `ConflictError` (409),
+  nothing changes, and it stays proposed for a person to reject. This applies to every threshold amendment, whatever
+  its origin. Regression test: `tests/insights/stale-threshold-amendment.test.ts`.
 
 ## [0.1.0] - 2026-11-29
 

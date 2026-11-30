@@ -64,13 +64,22 @@ type XesType = "string" | "date" | "int" | "boolean";
 
 const attr = (type: XesType, key: string, value: string | number | boolean): string => `<${type} key="${xmlAttr(key)}" value="${xmlAttr(value)}"/>`;
 
-/** An ISO-8601 instant, or undefined when the text is not a date (the timestamp attribute is then left out). */
+/** The shape the ledger writes (`Date.prototype.toISOString`), with an offset allowed in place of the Z. */
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * An ISO-8601 instant, or undefined when the text is not one (the timestamp attribute is then left out and the text
+ * is written under `meridian:at`). The shape is checked first: `Date.parse` alone reads free text such as "x 1" as a
+ * date in 2001, and a made-up timestamp in an event log is worse than a missing one.
+ */
 function isoInstant(at: string): string | undefined {
+  if (typeof at !== "string" || !ISO_INSTANT.test(at)) return undefined;
   const ms = Date.parse(at);
   return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
 }
 
-const isNumber = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n);
+/** A number that can be written as an XES `int` (a value beyond the safe integers would print in exponent form). */
+const isNumber = (n: number | undefined): n is number => typeof n === "number" && Number.isFinite(n) && Number.isSafeInteger(Math.round(n));
 
 /** The standard transition for a lifecycle value; "unknown" for anything that is not one of the register's values. */
 const transitionOf = (lifecycle: string): string => (Object.hasOwn(XES_TRANSITION, lifecycle) ? XES_TRANSITION[lifecycle as TraceLifecycle] : "unknown");
@@ -86,7 +95,8 @@ function eventXml(ev: TraceEvent): string {
     attr("string", "org:resource", ev.resource),
     attr("string", "meridian:resourceType", ev.resourceType),
     attr("string", "meridian:lifecycle", ev.lifecycle),
-    attr("int", "meridian:seq", Math.trunc(ev.seq)),
+    // The ledger position, when it is one: a register read from a damaged store must not print "NaN" or "1e+21" as an int.
+    ...(isNumber(ev.seq) ? [attr("int", "meridian:seq", Math.trunc(ev.seq))] : []),
     ...(ev.mode ? [attr("string", "meridian:mode", ev.mode)] : []),
     ...(isNumber(ev.attempt) ? [attr("int", "meridian:attempt", Math.trunc(ev.attempt))] : []),
     ...(isNumber(ev.durationMs) ? [attr("int", "meridian:durationMs", Math.round(ev.durationMs))] : []),
@@ -128,7 +138,8 @@ export function toXes(log: EventLog): string {
   for (const c of log.cases) {
     if (seen.has(c.caseId)) continue;
     seen.add(c.caseId);
-    const events = (byCase.get(c.caseId) ?? []).map((ev, index) => ({ ev, index })).sort((x, y) => x.ev.seq - y.ev.seq || x.index - y.index);
+    // Ascending sequence; events whose sequence cannot be compared keep the order they were given in.
+    const events = (byCase.get(c.caseId) ?? []).map((ev, index) => ({ ev, index })).sort((x, y) => (isNumber(x.ev.seq) && isNumber(y.ev.seq) ? x.ev.seq - y.ev.seq : 0) || x.index - y.index);
     traces.push(traceXml(c, events.map(({ ev }) => ev)));
   }
 

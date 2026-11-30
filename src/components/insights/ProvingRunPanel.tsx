@@ -18,15 +18,19 @@ import type { CharterAmendment, FinenessCheck, ProcessCharter, ProvingRun, Routi
 import { THRESHOLD_META, hypotheticalCharter, isThresholdKey, sortRunsNewestFirst, type ProvingOutcome, type WhatIfQuery } from "@/insights/proving-run";
 import { formatCents, formatDateTime } from "@/lib/format";
 import { ShareText } from "./frame";
+import { InsightStyles } from "./InsightStyles";
 
 /** A stored run, or a live preview that has not been recorded (no id, time or requester yet). */
 export type ProvingRunView = ProvingOutcome & Partial<Pick<ProvingRun, "id" | "at" | "requestedBy">>;
 
 export function ProvingRunStyles(): ReactElement {
   return (
-    <style href="meridian-insights-proving" precedence="default">
-      {PROVING_CSS}
-    </style>
+    <>
+      <style href="meridian-insights-proving" precedence="default">
+        {PROVING_CSS}
+      </style>
+      <InsightStyles />
+    </>
   );
 }
 
@@ -39,7 +43,10 @@ const PROVING_CSS = `
 .pr-facts dt.section-title { margin: 0 0 2px; }
 .pr-facts dd { margin: 0; font-size: 0.95rem; font-weight: 600; color: var(--heading); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pr-hint { display: block; font-size: 0.78rem; font-weight: 400; color: var(--text-muted); }
-.pr-reasons { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; }
+.pr-reasons { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; min-width: 22ch; }
+.pr-id { white-space: nowrap; }
+.pr-table thead th { white-space: normal; }
+.pr-table .mono { overflow-wrap: break-word; }
 .pr-table tbody th { font-weight: 600; color: var(--heading); }
 .pr-table tbody tr:nth-child(even) th { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
 .pr-table tbody tr:hover th { background: var(--accent-soft); }
@@ -191,7 +198,7 @@ export function ProvingRunPanel({ run, activeVersion }: { run: ProvingRunView; a
           </dl>
 
           {flipped.length > 0 && (
-            <div className="table-wrap">
+            <div className="table-wrap ins-scroll">
               <table className="table pr-table">
                 <caption>
                   Claims that would have been routed to a person instead of straight through
@@ -218,7 +225,7 @@ export function ProvingRunPanel({ run, activeVersion }: { run: ProvingRunView; a
                   {flipped.map((f) => (
                     <tr key={f.claimId}>
                       <th scope="row">
-                        <Link href={`/claims/${encodeURIComponent(f.claimId)}`} className="mono">
+                        <Link href={`/claims/${encodeURIComponent(f.claimId)}`} className="mono pr-id">
                           {f.claimId}
                         </Link>
                       </th>
@@ -408,7 +415,7 @@ export function WhatIfForm({ query, routing }: { query: WhatIfQuery; routing: { 
   return (
     <div className="stack-sm">
       <ProvingRunStyles />
-      <div className="table-wrap">
+      <div className="table-wrap ins-scroll">
         <table className="table pr-table">
           <caption>
             Routing in force under charter v{routing.charterVersion}: the stricter of the operator configuration and the charter&rsquo;s governed thresholds. Operator mode:{" "}

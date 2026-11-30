@@ -49,6 +49,8 @@ const DAY_MS = 86_400_000;
 export const COHORT_MARKER_ID = "cohort:current";
 /** Notes that record something that went wrong while seeding start with this (scripts/cohort.ts exits 1 on any). */
 export const COHORT_ERROR_PREFIX = "error: ";
+/** The only note of the provisional marker written right after the reset; replaced when seeding finishes. */
+export const SEEDING_UNFINISHED_NOTE = `${COHORT_ERROR_PREFIX}seeding started and did not finish; the store holds part of a cohort. Seed again or reset the store.`;
 /** The note written when the day-13 amendment could not be filed and accepted. */
 export const AMENDMENT_SKIPPED = "amendment step skipped";
 
@@ -78,6 +80,16 @@ const percent = (rate: number) => `${Math.round(rate * 100)}%`;
 
 /* ───────────────────────────── Reading the marker ───────────────────────────── */
 
+/**
+ * Limits of the stored marker. `readCohortStatus` treats a marker outside them as absent, so the seeder must never
+ * write one: a cohort that had many seeding errors is exactly the one that has to keep its label and its error notes.
+ */
+const MAX_NOTES = 100;
+const MAX_NOTE_CHARS = 2_000;
+const MAX_PLANTED_EFFECTS = 50;
+/** Seeding errors listed on the marker; any beyond these are counted in one closing error note. */
+export const MAX_ERRORS_LISTED = 40;
+
 const isoInstant = z.string().refine((s) => !Number.isNaN(Date.parse(s)));
 const markerSchema = z.object({
   loaded: z.literal(true),
@@ -88,13 +100,16 @@ const markerSchema = z.object({
   dayZero: isoInstant.optional(),
   endsAt: isoInstant.optional(),
   charterVersions: z.array(z.string().max(32)).max(50).optional(),
-  plantedEffects: z.array(z.string().max(2_000)).max(50).optional(),
+  plantedEffects: z.array(z.string().max(MAX_NOTE_CHARS)).max(MAX_PLANTED_EFFECTS).optional(),
   crossClaimSignals: z.number().int().min(0).optional(),
   routing: z
     .object({ mode: z.enum(["always_human", "risk_based"]), autoApproveLimitCents: z.number().int().min(0), minGradeScore: z.number(), maxFraudScore: z.number() })
     .optional(),
-  notes: z.array(z.string().max(2_000)).max(100).optional(),
+  notes: z.array(z.string().max(MAX_NOTE_CHARS)).max(MAX_NOTES).optional(),
 });
+
+/** A line cut to the marker's length limit (seeding messages are bounded already; this keeps the guarantee local). */
+const fitLine = (line: string): string => (line.length > MAX_NOTE_CHARS ? `${line.slice(0, MAX_NOTE_CHARS - 1)}…` : line);
 
 /**
  * The cohort marker (`meta` document "cohort:current"), or `{ loaded: false }` when no synthetic cohort is in the
@@ -107,9 +122,16 @@ export async function readCohortStatus(db: Database): Promise<CohortStatus> {
   return parsed.success ? parsed.data : { loaded: false };
 }
 
-/** The seeding problems recorded on a cohort (empty when it seeded cleanly). */
+/** The seeding problems recorded on a cohort (empty when it seeded cleanly). At most MAX_ERRORS_LISTED, plus one summary line. */
 export function cohortErrors(status: Pick<CohortStatus, "notes">): string[] {
   return (status.notes ?? []).filter((n) => n.startsWith(COHORT_ERROR_PREFIX)).map((n) => n.slice(COHORT_ERROR_PREFIX.length));
+}
+
+/** How many seeding errors there were, including the ones the capped notes only count ("… (109 in all)"). */
+export function cohortErrorCount(status: Pick<CohortStatus, "notes">): number {
+  const errors = cohortErrors(status);
+  const total = /\((\d+) in all\)/.exec(errors.at(-1) ?? "");
+  return total ? Number(total[1]) : errors.length;
 }
 
 /* ───────────────────────────── Options and guards ───────────────────────────── */
@@ -221,6 +243,19 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
   const sibling = deps.spawn(() => new Date(timeOf(today)), OFFLINE_PATCH);
   await assertOffline(sibling);
   await sibling.reset();
+  // From here on the store holds synthetic claims, so it is marked as a cohort before the first claim is written. The
+  // marker says seeding has not finished; the final write below replaces it on success. If anything after the reset
+  // throws, the claims that were written still read as a (partial) cohort, never as real data.
+  const provisional: CohortStatus = {
+    loaded: true,
+    generator: COHORT_GENERATOR,
+    seed: plan.seed,
+    waves: plan.waves,
+    dayZero: dayZero.toISOString(),
+    routing: { ...DEFAULT_ROUTING },
+    notes: [SEEDING_UNFINISHED_NOTE],
+  };
+  await deps.db.collection<CohortStatus & { id: string }>("meta").upsert({ id: COHORT_MARKER_ID, ...provisional });
 
   const notes: string[] = [];
   const errors: string[] = [];
@@ -401,10 +436,16 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
   }
   const unplannedBreaches = claims.filter((c) => !held.includes(c.id) && c.compliance.clocks.some((k) => k.status === "breached")).map((c) => c.id);
   if (unplannedBreaches.length > 0) notes.push(`${plural(unplannedBreaches.length, "other claim")} ended with a breached clock that was not planted${idList(unplannedBreaches)}.`);
-  for (const e of errors) notes.push(`${COHORT_ERROR_PREFIX}${e}`);
+  // The first errors are listed and the rest are counted, so a run in which a step failed every time still stores
+  // a marker its reader accepts (the `cohort.seeded` event below carries the exact number).
+  for (const e of errors.slice(0, MAX_ERRORS_LISTED)) notes.push(`${COHORT_ERROR_PREFIX}${e}`);
+  const unlisted = errors.length - Math.min(errors.length, MAX_ERRORS_LISTED);
+  if (unlisted > 0) {
+    notes.push(`${COHORT_ERROR_PREFIX}${unlisted} more seeding ${unlisted === 1 ? "error is" : "errors are"} not listed (${errors.length} in all); the cohort.seeded ledger event records the count.`);
+  }
 
   const endsAt = new Date(timeOf(plan.lastDay)).toISOString();
-  const status: CohortStatus = {
+  const described: CohortStatus = {
     loaded: true,
     generator: COHORT_GENERATOR,
     seed: plan.seed,
@@ -413,11 +454,28 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
     dayZero: dayZero.toISOString(),
     endsAt,
     charterVersions,
-    plantedEffects,
+    plantedEffects: plantedEffects.map(fitLine),
     crossClaimSignals: crossSignals.length,
     routing: { ...DEFAULT_ROUTING },
-    notes,
+    notes: notes.map(fitLine),
   };
+  // Last line of defence: if the status still does not fit the reader's schema, store the part that always does and
+  // say so as a seeding error, rather than a marker that reads back as "no cohort" over a store full of cohort claims.
+  const status: CohortStatus = markerSchema.safeParse(described).success
+    ? described
+    : {
+        loaded: true,
+        generator: COHORT_GENERATOR,
+        seed: plan.seed,
+        waves: plan.waves,
+        claims: claims.length,
+        dayZero: described.dayZero,
+        endsAt,
+        routing: { ...DEFAULT_ROUTING },
+        notes: [
+          `${COHORT_ERROR_PREFIX}the cohort status could not be stored in full (${errors.length} seeding ${errors.length === 1 ? "error" : "errors"}); planted effects and notes were left out.`,
+        ],
+      };
 
   // Counts, ids and versions only: no narrative, no letter text.
   await deps.ledger.append({

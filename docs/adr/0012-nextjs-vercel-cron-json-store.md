@@ -35,8 +35,8 @@ It also has to run on a laptop with `npm install && npm run demo`, with no datab
    - The POC implementation keeps each collection in memory and writes it through to `<dataDir>/<collection>.json`, by writing a temp
      file and renaming it over the original (an atomic swap).
    - Reads and writes return structured clones, so callers cannot mutate stored state by reference.
-   - The 11 collections are `claims`, `audit`, `decisions`, `proposals`, `maps`, `sf_records`, `stripe_objects`, `outbox`, `deployments`,
-     `ops_reports` and `meta`.
+   - The 14 collections are `claims`, `audit`, `calibrations`, `amendments`, `charters`, `proving_runs`, `sources`,
+     `drafting_runs`, `sf_records`, `stripe_objects`, `outbox`, `deployments`, `ops_reports` and `meta`.
    - `MERIDIAN_DATA_DIR` defaults to `./.data` locally and to `/tmp/meridian` when `VERCEL` is set. `:memory:` disables persistence.
 4. **The admin guard fails closed outside local POC mode.** Mutating routes call `requireAdmin` ([`src/app/api/_lib/http.ts`](../../src/app/api/_lib/http.ts)):
    - a same-origin (CSRF) check comes first;
@@ -75,7 +75,7 @@ It also has to run on a laptop with `npm install && npm run demo`, with no datab
 
 | Concern | POC | Production |
 |---|---|---|
-| Claims, decisions, proposals, maps | JSON files per collection | Postgres: `documents(collection, id, doc jsonb)`, or typed tables; `nextSequence` on a sequence |
+| Claims, calibrations, amendments, charters, proving runs, sources, drafting runs | JSON files per collection | Postgres: `documents(collection, id, doc jsonb)`, or typed tables; `nextSequence` on a sequence |
 | Audit ledger | `audit.json` | Append-only table with a unique `seq`; append inside a transaction that locks the chain head; head hash anchored to WORM storage or a signed checkpoint |
 | Locks | In-process `KeyedMutex` / promise locks | Row locks or advisory locks (`SELECT … FOR UPDATE`, `pg_advisory_xact_lock`) |
 | Lookups by payout id, policy and loss date | Full scans | Indexes on `payment.outboundPaymentId`, `(policyNumber, lossDate, lossType)`, status |

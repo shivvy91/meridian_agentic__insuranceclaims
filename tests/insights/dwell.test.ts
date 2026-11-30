@@ -286,14 +286,60 @@ describe("computeDwell — frozen clock", () => {
     expect(step(report, "verify").waitBefore).toEqual({ n: 2, medianMs: 0, p90Ms: 0, maxMs: 0 });
   });
 
-  it("one non-zero automated duration makes the clock 'measured', and the zeros then count as measurements", () => {
+  it("one non-zero automated duration makes the clock 'measured', and that claim's zeros then count as measurements", () => {
     const b = new LogBuilder();
     b.open("A").run("intake", 0).run("crm_open", 0);
     b.open("B").run("intake", 0).run("crm_open", 12);
     const report = computeDwell(b.log(), CHARTER);
     expect(report.clock).toBe("measured");
-    expect(step(report, "intake").processing).toEqual({ n: 2, medianMs: 0, p90Ms: 0, maxMs: 0 });
-    expect(step(report, "crm_open").processing).toEqual({ n: 2, medianMs: 0, p90Ms: 12, maxMs: 12 });
+    // The rule is applied claim by claim. B's clock moved inside its run (crm_open took 12 ms), so its 0 ms intake is
+    // a measurement. A recorded nothing but zeros, which is what a clock that does not move records: its durations
+    // are left out, not pooled with B's as if they had been measured.
+    expect(step(report, "intake").executions).toBe(2);
+    expect(step(report, "intake").processing).toEqual({ n: 1, medianMs: 0, p90Ms: 0, maxMs: 0 });
+    expect(step(report, "crm_open").processing).toEqual({ n: 1, medianMs: 12, p90Ms: 12, maxMs: 12 });
+  });
+
+  it("simulated history plus one live claim: the frozen claims' zeros are not reported as measured processing time", () => {
+    // The store a dashboard really has after a Proving Cohort is seeded and a claim is then submitted on the wall
+    // clock. Pooling every duration would print a median of 0 ms over n = 4 for each step under "measured".
+    const b = new LogBuilder();
+    for (const id of ["SIM-1", "SIM-2", "SIM-3"]) b.open(id).through("intake", "grade").gateAuto().through("decision_notice", "compliance_close");
+    b.open("LIVE").run("intake", 900).run("crm_open", 0).run("acknowledge", 40).run("verify", 700).run("grade", 1_200);
+    const report = computeDwell(b.log(), CHARTER);
+    expect(report.clock).toBe("measured");
+    expect(step(report, "intake")).toMatchObject({ executions: 4, processing: { n: 1, medianMs: 900, p90Ms: 900, maxMs: 900 } });
+    expect(step(report, "verify")).toMatchObject({ executions: 4, processing: { n: 1, medianMs: 700, p90Ms: 700, maxMs: 700 } });
+    // A 0 ms step of the live claim is a measurement (its clock moved elsewhere in the run).
+    expect(step(report, "crm_open")).toMatchObject({ executions: 4, processing: { n: 1, medianMs: 0, p90Ms: 0, maxMs: 0 } });
+    // Steps only the simulated claims reached have executions and no measured sample: null, never 0.
+    expect(step(report, "payment")).toMatchObject({ executions: 3, processing: null });
+    // Waits are differences of recorded times and are kept for every claim, as on a fully frozen clock.
+    expect(step(report, "verify").waitBefore?.n).toBe(4);
+  });
+
+  it("in a mixed store the caveats say how many automated completions the processing figures rest on", () => {
+    const b = new LogBuilder();
+    for (const id of ["SIM-1", "SIM-2", "SIM-3"]) b.open(id).through("intake", "grade");
+    b.open("LIVE").run("intake", 900).run("crm_open", 0).run("acknowledge", 40);
+    const mixed = computeDwell(b.log(), CHARTER);
+    // 3 simulated claims × 5 steps are left out; the live claim's 3 completions are measured.
+    expect(dwellCaveats(mixed).join(" ")).toContain("Processing time is measured for 3 of 18 automated step completions.");
+    expect(dwellCaveats(mixed).join(" ")).toContain("left out, not counted as zero");
+
+    // Fully measured and fully frozen reports do not carry the sentence.
+    const live = new LogBuilder();
+    live.open("A").through("intake", "grade", 30).gateWait().after(HOUR).gateDecide(HOUR);
+    expect(dwellCaveats(computeDwell(live.log(), CHARTER)).join(" ")).not.toContain("Processing time is measured for");
+    expect(dwellCaveats(computeDwell(frozenLog(), CHARTER)).join(" ")).not.toContain("Processing time is measured for");
+  });
+
+  it("several frozen claims and no live one stay 'frozen', however many there are", () => {
+    const b = new LogBuilder();
+    for (let i = 0; i < 12; i++) b.open(`SIM-${i}`).through("intake", "grade");
+    const report = computeDwell(b.log(), CHARTER);
+    expect(report.clock).toBe("frozen");
+    expect(step(report, "intake")).toMatchObject({ executions: 12, processing: null });
   });
 
   it("a non-zero duration recorded by a person does not unfreeze the clock", () => {

@@ -94,7 +94,7 @@ export default async function VersionsPage({ searchParams }: { searchParams: Sea
             The store holds no readable charter snapshot. The redline compares snapshots, so there is nothing to compare; the active charter is v{active.version}.
           </EmptyState>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap ins-scroll">
             <table className="table vc-versions">
               <caption>
                 {plural(versions.length, "published charter version")}. &ldquo;Graded claims&rdquo; counts claims whose latest pre-decision grade was made under the version.
@@ -121,11 +121,11 @@ export default async function VersionsPage({ searchParams }: { searchParams: Sea
                         {v.active && <Badge tone="success">Active</Badge>}
                       </span>
                     </th>
-                    <td className="nowrap">{v.publishedAt ? <time dateTime={v.publishedAt}>{formatDateTime(v.publishedAt)}</time> : <span className="muted">not recorded</span>}</td>
-                    <td>{v.change ?? <span className="muted">no changelog entry for this version</span>}</td>
+                    <td className="vc-when">{v.publishedAt ? <time dateTime={v.publishedAt}>{formatDateTime(v.publishedAt)}</time> : <span className="muted">not recorded</span>}</td>
+                    <td className="vc-change">{v.change ?? <span className="muted">no changelog entry for this version</span>}</td>
                     <td>
                       {v.proposalId ? (
-                        <Link href={`/charter#proposal-${encodeURIComponent(v.proposalId)}`} className="mono">
+                        <Link href={`/charter#proposal-${encodeURIComponent(v.proposalId)}`} className="mono vc-id">
                           {v.proposalId}
                         </Link>
                       ) : (

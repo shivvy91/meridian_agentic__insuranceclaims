@@ -27,6 +27,7 @@ import {
 import { MIN_RATE_N, MIN_SUPPORT } from "@/insights/format";
 import { formatDateTime } from "@/lib/format";
 import { ShareText } from "./frame";
+import { InsightStyles } from "./InsightStyles";
 
 /** Rows shown on the page; the rest are in the API payload. */
 export const DRIVER_ROWS_SHOWN = 15;
@@ -35,9 +36,12 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export function DriversStyles(): ReactElement {
   return (
-    <style href="meridian-insights-drivers" precedence="default">
-      {DRIVERS_CSS}
-    </style>
+    <>
+      <style href="meridian-insights-drivers" precedence="default">
+        {DRIVERS_CSS}
+      </style>
+      <InsightStyles />
+    </>
   );
 }
 
@@ -138,7 +142,7 @@ export function DriversCard({ analysis, synthetic, unknownTarget, basePath = "/i
                 {thin}
               </p>
             )}
-            <div className="table-wrap">
+            <div className="table-wrap ins-scroll">
               <table className="table dr-table">
                 <caption>
                   {label}: how often the target occurred among claims with each attribute value, against all other assessed claims. Each side reads &ldquo;claims that met the target of claims
@@ -236,6 +240,9 @@ const DRIVERS_CSS = `
 .dr-lede { margin: 0; max-width: 110ch; line-height: 1.5; }
 .dr-table td, .dr-table th { vertical-align: top; }
 .dr-table tbody th { font-weight: 400; text-align: left; overflow-wrap: anywhere; }
+.dr-table tbody tr:nth-child(even) th { background: color-mix(in srgb, var(--panel-2) 55%, transparent); }
+.dr-table tbody tr:hover th { background: var(--accent-soft); }
+.dr-table tbody tr:last-child th { border-bottom: 0; }
 .dr-attr { display: block; color: var(--text-muted); font-size: 0.75rem; }
 .dr-value { font-weight: 600; }
 .dr-more { color: var(--warning-fg); font-weight: 600; }

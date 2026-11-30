@@ -14,19 +14,24 @@ import type { ReactElement, ReactNode } from "react";
 import { Badge, EmptyState, type BadgeTone } from "@/components/ui";
 import type { CharterDelta, CharterRedline, ProcessCharter } from "@/core/types";
 import { deltaLabel, diffWords } from "@/insights/redline";
+import { InsightStyles } from "./InsightStyles";
 
 export function RedlineStyles(): ReactElement {
   return (
-    <style href="meridian-insights-redline" precedence="default">
-      {REDLINE_CSS}
-    </style>
+    <>
+      <style href="meridian-insights-redline" precedence="default">
+        {REDLINE_CSS}
+      </style>
+      <InsightStyles />
+    </>
   );
 }
 
 const REDLINE_CSS = `
-.rl-table td, .rl-table th { overflow-wrap: anywhere; }
+.rl-table td, .rl-table th, .rl-table .mono { overflow-wrap: break-word; }
+.rl-table .rl-id, .rl-behind .mono { white-space: nowrap; }
 .rl-table .rl-text { min-width: 280px; max-width: 72ch; line-height: 1.55; }
-.rl-step { display: block; font-weight: 600; color: var(--heading); }
+.rl-step { display: block; min-width: 11ch; font-weight: 600; color: var(--heading); }
 .rl-id { display: block; font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-muted); }
 .rl-del { color: var(--danger-fg); background: var(--danger-soft); text-decoration: line-through; border-radius: var(--radius); padding: 0 2px; }
 .rl-ins { color: var(--success-fg); background: var(--success-soft); text-decoration: underline; text-decoration-thickness: 2px; border-radius: var(--radius); padding: 0 2px; }
@@ -175,7 +180,8 @@ export function RedlineTable({ redline, charter }: { redline: CharterRedline; ch
         </p>
       ) : (
         <>
-          <div className="table-wrap">
+          {/* ins-scroll: the visually hidden "changed to" (position: absolute) is clipped by this scroller instead of widening the page. */}
+          <div className="table-wrap ins-scroll">
             <table className="table rl-table">
               <caption>
                 Charter redline: {plural(deltas.length, "change")} from v{from} to v{to}, each reproduced by replaying an accepted amendment. Removed words are struck through; added words are
@@ -219,7 +225,7 @@ export function RedlineTable({ redline, charter }: { redline: CharterRedline; ch
                 snapshot (shown as the difference between the replayed charter and the snapshot). The redline reports it; it does not repair it.
               </p>
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap ins-scroll">
               <table className="table rl-table">
                 <caption>
                   Unattributed changes from v{from} to v{to}.

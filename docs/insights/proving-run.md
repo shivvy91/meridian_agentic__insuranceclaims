@@ -104,7 +104,14 @@ For every claim with a stored pre-decision grade:
    check also detects that the thresholds in force have changed since grading.
 2. **Before** = straight-through under the *active* charter, with the review gate's own
    `straightThroughBlockers` empty. (A claim graded under an older version is measured against today's rules here,
-   not against the rules of its day.)
+   not against the rules of its day.) "Before" is therefore a replay, not a count of what happened. When a replayed
+   claim went straight through under the looser charter version it was graded under but today's routing already
+   sends it to a person (or, the other way round, waited then and would pass now), the run adds a note with both
+   counts. On the Proving Cohort, after the day-13 amendment lowered the limit to $2,500, a what-if run reads:
+   *"3 replayed claims went straight through under the charter version they were graded under, but the routing in
+   force under charter v1.1.0 already sends them to a person: they count as routed to a person before and after. So
+   "before" (16) is lower than the 19 that were straight-through when graded."* The cohort summary, Worked Paths and
+   Version Cohorts count what happened, so they say 19.
 3. **After** = the same under the hypothetical charter.
 4. **Flip** = before straight-through and after human review. `addedReasons` are the reasons the routing rules give
    under the proposed value.
@@ -145,6 +152,16 @@ The event's actor is the requester (type `human`), its timestamp comes from the 
 - audits the existing action `charter.amendment.created` with `origin: "impact_study"`, the proposer as a human actor,
   and ids and numbers only.
 
+**Tighten-only is checked again at acceptance.** A threshold amendment that tightened the routing in force when it
+was filed can go stale before anyone decides on it: if another amendment that governs the same threshold at an equal
+or stricter value is accepted first, accepting this one would loosen routing, and its changelog entry would name the
+wrong "from" value. Acceptance (`resolveAmendment` in [`src/agents/assayer/charter.ts`](../../src/agents/assayer/charter.ts))
+therefore checks every `adjust_threshold` change against the charter as it stands at that moment
+(`assertThresholdStillTightens`) and refuses a stale one with **409** ("Charter amendment … is stale: … is already
+governed at …"). No version is published and the amendment stays **proposed** for a person to reject; a further
+tightening still needs a new amendment. Regression test:
+[`stale-threshold-amendment.test.ts`](../../tests/insights/stale-threshold-amendment.test.ts).
+
 **Ids.** `AMD-WIF.<KEY>-<nnn>`, where `<KEY>` is `AUTO_APPROVE_LIMIT`, `MIN_GRADE_SCORE` or `MAX_FRAUD_SCORE` and the
 counter is per key (sequence `proposal:WIF.<KEY>`). The dot cannot occur in a normalised reviewer reason code, so
 `amendmentReasonCode` never matches these ids and the Calibration Log never merges a reviewer correction into one
@@ -158,7 +175,10 @@ is written. It appends `charter.amendment.proving_cited` (actor: the accepting p
 - a run exists for the amendment: one that replayed the amendment itself, or the what-if it was filed with;
 - the amendment is still proposed;
 - that run was computed against the **active** charter version (an older run is stale evidence and is not cited);
-- the amendment's change can be applied (so a failing acceptance leaves no citation behind);
+- the amendment's change can be applied (so an acceptance that `applyCharterChange` refuses leaves no citation
+  behind). The stale-threshold check above is not repeated here: an acceptance of a stale threshold amendment that
+  has a run on file for the active version is cited and then refused with 409, so that citation has no resolution
+  after it;
 - this reviewer has not already cited this run for this amendment.
 
 The newest such run is cited, including a not-measurable one: the ledger then shows that the person accepted a change
@@ -193,6 +213,9 @@ says "not available" rather than showing nothing. Passing means well-formed, not
 - **It uses today's claim file** (verification, intake, submission), not a snapshot of what the gate saw. The guard is
   the reproduction check, and its count (*baseline mismatch*) is shown with every result. A claim whose file was
   changed after grading in a way that leaves decision and reasons identical would pass the check.
+- **"Before" is not what happened.** It is a replay under today's routing. Claims graded under an earlier, looser
+  version can sit on the other side of today's thresholds, so "before" can differ from the number of claims that
+  actually went straight through; the run says so in a note with both counts.
 - **Thresholds and operator configuration in force at grading are not recorded.** The operator configuration is
   assumed unchanged; when it is not, straight-through claims surface as baseline mismatch (their stored reasons name
   the old values). Human-review claims whose reasons do not mention a threshold cannot reveal a configuration change.
@@ -319,7 +342,9 @@ curl -s -X POST "$BASE/api/charter/proving-runs" \
 Files a tighten-only threshold change as a **proposed** charter amendment of origin `impact_study`
 (id `AMD-WIF.<KEY>-<nnn>`). Without `provingRunId` the what-if is replayed and recorded first, so the proposal always
 carries the proving run it was filed with. Nothing is accepted here: a person decides through
-`POST /api/charter/amendments/[id]`, and that acceptance cites the run in the ledger.
+`POST /api/charter/amendments/[id]`, and that acceptance cites the run in the ledger. If another amendment has since
+governed the same threshold at an equal or stricter value, the acceptance is refused with 409 (stale) and the
+proposal stays open for a person to reject.
 
 **Body:** `{ "key": RoutingThresholdKey, "to": number, "proposedBy": string (1–120), "provingRunId"?: string }`.
 Unknown fields are rejected.

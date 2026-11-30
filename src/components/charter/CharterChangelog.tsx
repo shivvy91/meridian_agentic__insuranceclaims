@@ -11,6 +11,7 @@ export function CharterChangelog({ charter }: { charter: ProcessCharter }) {
   return (
     <div className="table-wrap">
       <table className="table">
+        <caption className="sr-only">Charter changelog: every published version, newest first, with the amendment behind it.</caption>
         <thead>
           <tr>
             <th scope="col">Version</th>

@@ -78,13 +78,27 @@ dates or ids. Everything random comes from one mulberry32 generator seeded once.
 2. **Isolation.** A sibling service is spawned on the same store and ledger with the simulated LLM, mock integrations
    and the documented default routing forced through its configuration, and it is checked to be offline before
    anything is wiped. A developer's environment cannot change the result. The store is then reset.
+   **Provisional marker.** Right after the reset, before the first synthetic claim is written, a provisional
+   `cohort:current` marker is stored (seed, waves, day 0, the forced routing) with one note:
+   `error: seeding started and did not finish; the store holds part of a cohort. Seed again or reset the store.` The
+   final marker replaces it when seeding finishes. If seeding throws part-way, the claims already written still read
+   as a (partial) synthetic cohort, never as real data: every insight page keeps its banner and lists the note under
+   *Notes and limits*, `npm run cohort` exits 1, and `POST /api/demo/cohort` answers 500 `cohort_seeding_failed`
+   saying how many claims the store holds and that its marker says seeding did not finish.
 3. **Clock.** Day 0 is 12:00 UTC on the day the sample policy book was built (recovered from the book itself). Each
    FNOL is built relative to its own arrival day so loss dates stay inside the policy periods. The clock does not move
    within a day.
 4. **Each day, in this order:** that day's arrivals are submitted; scheduled reviews and payout reversals are applied;
    on day 13 the amendment step runs; the daily SLA sweep runs. The last day is day 50 (day 36 for one wave).
-5. **Marker and audit.** One `cohort.seeded` event (counts, ids and versions only) and a `meta` document
-   `cohort:current` holding the `CohortStatus`. `reset()` removes the marker with everything else.
+5. **Marker and audit.** One `cohort.seeded` event (counts, ids and versions only, including the exact number of
+   seeding errors) and a `meta` document `cohort:current` holding the `CohortStatus`. `reset()` removes the marker
+   with everything else. **Error notes are capped.** The marker's reader treats a marker outside its limits (more than
+   100 notes, a note over 2,000 characters) as absent, so a run with many seeding errors would otherwise read back as
+   "no cohort" over a store full of cohort claims. The seeder therefore lists the first 40 errors as notes, counts the
+   rest in one closing note (`error: N more seeding errors are not listed (M in all); the cohort.seeded ledger event
+   records the count.`), cuts every line to 2,000 characters, and, if the status still does not fit, stores a minimal
+   marker (seed, waves, claim count, dates, routing) with one error note saying that planted effects and notes were
+   left out.
 
 ### Scripted reviewers
 
@@ -180,6 +194,11 @@ amendment step applied and skipped; the frame components; and the demo section.
 `tests/insights/cohort.routes.test.ts`: the admin guard, body validation (unknown keys are rejected), status mapping,
 409 for each live integration through the real guard, one end-to-end seeding through the route, and the status route.
 
+`tests/insights/review-correctness.cohort.test.ts`: a run with more than a hundred seeding errors still stores a
+marker its reader accepts, with 40 errors listed, the rest counted, and the exact count on the `cohort.seeded` event.
+`tests/insights/review-security.routes.test.ts`: a failure after the wipe leaves the synthetic claims under the
+provisional marker, the route's 500 says so, and a finished run replaces the marker.
+
 The full 70-claim cohort is exercised by `npm run cohort`, not by the unit run.
 
 ## API
@@ -208,9 +227,12 @@ Body (all optional; unknown keys are rejected):
 
 **201** `{ "message": "Loaded the Proving Cohort: 70 synthetic claims, …", "result": CohortResult }` where `CohortResult` is
 `{ "status": CohortStatus, "claims", "reviews", "sweeps", "payoutReversals", "ledgerOk", "elapsedMs" }`
-([types](../../src/core/types.ts)). Seeding problems, if any, are in `result.status.notes` with the prefix `error: `.
+([types](../../src/core/types.ts)). Seeding problems, if any, are in `result.status.notes` with the prefix `error: `
+(the first 40 listed, the rest counted in one note).
 **400** invalid options · **409** an integration is live, the store is in-memory, or a seeding is already running
-(nothing was changed)
+(nothing was changed) · **500** `cohort_seeding_failed` when seeding failed after the wipe: the body says how many
+claims the store holds and whether its marker says seeding did not finish (`store: { claims, cohortMarker,
+seedingUnfinished }`); seed again or reset
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \

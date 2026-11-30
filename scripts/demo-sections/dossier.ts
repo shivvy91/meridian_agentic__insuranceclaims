@@ -16,7 +16,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FinenessCheck, Hallmark } from "@/core/types";
-import { ENFORCEMENT_LABEL } from "@/insights/control-coverage";
+import { ENFORCEMENT_LABEL, enforcementNote } from "@/insights/control-coverage";
 import { DOSSIER_FORMAT_LABEL, buildDossier, loadDossierInputs } from "@/insights/dossier";
 import { DOSSIER_PUBLISHED_ACTION, dossierPublications } from "@/insights/dossier/publish";
 import { UNKNOWN_VERSION, verifierLabel } from "@/insights/hallmarks";
@@ -81,7 +81,7 @@ export const demoSection: DemoSection = async (meridian, io, args) => {
   } else {
     io.table(
       ["Control", "Step", "Origin", "Since", "Verifier", "Evidence claims", "Enforcement"],
-      amended.map((h) => [h.controlId, h.node, origin(h), since(h), verifierLabel(h), String(h.evidenceClaims), ENFORCEMENT_LABEL[h.enforcement]]),
+      amended.map((h) => [h.controlId, h.node, origin(h), since(h), verifierLabel(h), String(h.evidenceClaims), `${ENFORCEMENT_LABEL[h.enforcement]}${enforcementNote(h.controlId) ? " (threshold applied by routing)" : ""}`]),
       new Set([5]),
     );
   }

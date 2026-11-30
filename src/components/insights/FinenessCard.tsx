@@ -12,6 +12,7 @@ import type { ReactElement } from "react";
 import { Badge, type BadgeTone, Card } from "@/components/ui";
 import type { FinenessCheck, FinenessReport } from "@/core/types";
 import { FINENESS_QUESTIONS, type FinenessCheckId } from "@/insights/fineness";
+import { InsightStyles } from "./InsightStyles";
 
 const FINENESS_CSS = `
 .fc-table tbody th { font-weight: 400; min-width: 220px; max-width: 360px; }
@@ -35,9 +36,12 @@ const FINENESS_CSS = `
 
 export function FinenessStyles(): ReactElement {
   return (
-    <style href="meridian-insights-fineness" precedence="default">
-      {FINENESS_CSS}
-    </style>
+    <>
+      <style href="meridian-insights-fineness" precedence="default">
+        {FINENESS_CSS}
+      </style>
+      <InsightStyles />
+    </>
   );
 }
 
@@ -123,7 +127,7 @@ export function FinenessCard({ report, isActive }: { report: FinenessReport; isA
     >
       <FinenessStyles />
       <div className="stack-sm">
-        <div className="table-wrap">
+        <div className="table-wrap ins-scroll">
           <table className="table fc-table">
             <caption>
               Fineness Check for charter v{report.charterVersion}: {plural(report.checks.length, "check")} in {plural(groups.length, "group")}, each with its result and what it found.

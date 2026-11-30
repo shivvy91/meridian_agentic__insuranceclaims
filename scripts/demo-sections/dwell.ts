@@ -129,7 +129,7 @@ export const demoSection: DemoSection = async (meridian, io) => {
   if (report.bottleneck) {
     io.line(`Largest median wait: ${labelOf.get(report.bottleneck.step) ?? report.bottleneck.step} (${report.bottleneck.step}). ${report.bottleneck.basis}`);
   } else {
-    io.line("Largest median wait: none. Every wait that has ended is zero, so no step stands out.");
+    io.line("Largest median wait: none. Every step's median wait is zero, so no step stands out; single waits can still be long (see the review gate line).");
   }
   for (const caveat of dwellCaveats(report, { synthetic })) io.line(io.dim(caveat));
 

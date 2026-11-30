@@ -327,11 +327,14 @@ describe("POST /api/sourcebook/sources/[id]/draft", () => {
 });
 
 describe("GET /api/sourcebook/drafts", () => {
-  it("lists drafting runs, optionally for one source, without the admin guard", async () => {
+  it("lists drafting runs, optionally for one source, without the admin guard and without document text", async () => {
     process.env.MERIDIAN_ADMIN_TOKEN = "tok";
     const all = await getDrafts();
     expect(all.status).toBe(200);
-    expect(await read(all)).toEqual({ count: 1, runs: [RUN] });
+    // A quotation is a passage of the pasted document, so the open list carries neither it nor the statement
+    // (tests/insights/review-security.routes.test.ts covers `?include=text`, which is behind the guard).
+    const withoutText = { ...RUN, findings: RUN.findings.map(({ quote: _quote, statement: _statement, ...finding }) => finding) };
+    expect(await read(all)).toEqual({ count: 1, runs: [withoutText] });
     expect(fake.listDraftingRuns).toHaveBeenLastCalledWith(undefined);
     await getDrafts("?sourceId=SRC-001");
     expect(fake.listDraftingRuns).toHaveBeenLastCalledWith("SRC-001");
