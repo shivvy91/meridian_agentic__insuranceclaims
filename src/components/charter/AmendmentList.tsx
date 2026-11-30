@@ -1,12 +1,19 @@
 /**
- * Process Charter amendments raised from human corrections (Calibration Log) or conformance patterns.
+ * Process Charter amendments, whatever their origin: reviewer corrections merged by the Calibration Log, a
+ * conformance pattern, a what-if filed as an impact study, or a verified Sourcebook finding.
  * Open amendments can be accepted (the charter version bumps and the change is logged) or rejected by the
  * governance lead; resolved ones show who decided and when.
+ *
+ * Each card also carries the amendment's latest Proving Run (a replay of past claims against the proposed change)
+ * or "No proving run on file", and, while the amendment is open, the button that records one. The replay informs the
+ * decision; it never makes it.
  */
 import Link from "next/link";
-import type { AmendmentSource, CharterAmendment, ProcessCharter } from "@/core/types";
+import type { AmendmentSource, CharterAmendment, ProcessCharter, ProvingRun } from "@/core/types";
 import { ActionButton } from "@/components/ActionButton";
+import { AmendmentProvingRun, type HypotheticalFineness } from "@/components/insights/ProvingRunPanel";
 import { Badge, type BadgeTone, Card, EmptyState, JsonDetails } from "@/components/ui";
+import { latestRunForAmendment } from "@/insights/proving-run";
 import { formatDateTime, titleCase } from "@/lib/format";
 import { describeProposalChange } from "./governance-view";
 import { CharterStyles } from "./CharterStyles";
@@ -24,10 +31,28 @@ const SOURCE_LABEL: Record<AmendmentSource, string> = {
   sourcebook: "From Sourcebook",
 };
 
-function ProposalCard({ proposal, charter }: { proposal: CharterAmendment; charter: ProcessCharter }) {
+/** What stands behind an amendment that no reviewer correction motivated (so its evidence list is empty by design). */
+const NO_CLAIM_EVIDENCE: Partial<Record<AmendmentSource, string>> = {
+  impact_study: "Filed from a what-if proving run, not from reviewer corrections: the replay below is its evidence.",
+  sourcebook: "Drafted from a source document, not from reviewer corrections: the quotation below is its evidence.",
+};
+
+function ProposalCard({
+  proposal,
+  charter,
+  provingRuns,
+  fineness,
+}: {
+  proposal: CharterAmendment;
+  charter: ProcessCharter;
+  provingRuns: readonly ProvingRun[];
+  fineness: HypotheticalFineness | undefined;
+}) {
   const endpoint = `/api/charter/amendments/${encodeURIComponent(proposal.id)}`;
   const target = proposal.targetNode ? (charter.nodes.find((n) => n.id === proposal.targetNode)?.label ?? titleCase(proposal.targetNode)) : undefined;
   const change = describeProposalChange(proposal.change);
+  const noClaimEvidence = NO_CLAIM_EVIDENCE[proposal.source];
+  const provenance = proposal.source === "sourcebook" ? proposal.provenance : undefined;
   return (
     <Card
       id={`proposal-${proposal.id}`}
@@ -74,7 +99,8 @@ function ProposalCard({ proposal, charter }: { proposal: CharterAmendment; chart
         {change ? <p className="proposal-change">{change}</p> : null}
         <JsonDetails summary="Proposed change (raw)" data={proposal.change} />
         <div className="row row-tight">
-          <span className="small muted">Evidence ({proposal.evidenceClaimIds.length}):</span>
+          <span className="small muted">Evidence claims ({proposal.evidenceClaimIds.length}):</span>
+          {proposal.evidenceClaimIds.length === 0 && noClaimEvidence ? <span className="small muted">{noClaimEvidence}</span> : null}
           <ul className="evidence-list">
             {proposal.evidenceClaimIds.map((id) => (
               <li key={id}>
@@ -85,6 +111,20 @@ function ProposalCard({ proposal, charter }: { proposal: CharterAmendment; chart
             ))}
           </ul>
         </div>
+        {provenance && (
+          <p className="pr-provenance">
+            From <span className="mono">{provenance.sourceId}</span> ({provenance.sourceTitle}), drafting run <span className="mono">{provenance.draftingRunId}</span>, finding{" "}
+            <span className="mono">{provenance.findingId}</span>. Quoted from the document: &ldquo;{provenance.quote}&rdquo; The quotation was found in the document; that does not make the document
+            right.
+          </p>
+        )}
+        <AmendmentProvingRun
+          proposal={proposal}
+          run={latestRunForAmendment(provingRuns, proposal)}
+          activeVersion={charter.version}
+          requestedBy={GOVERNANCE_REVIEWER}
+          fineness={fineness}
+        />
         {proposal.status !== "proposed" && (
           <p className="small muted">
             {titleCase(proposal.status)} by <span className="mono">{proposal.resolvedBy ?? "unknown"}</span>
@@ -96,11 +136,27 @@ function ProposalCard({ proposal, charter }: { proposal: CharterAmendment; chart
   );
 }
 
-export function AmendmentList({ proposals, charter }: { proposals: CharterAmendment[]; charter: ProcessCharter }) {
+/**
+ * `provingRuns` are the recorded runs (any order); each card picks the latest one for its amendment. Optional so a
+ * caller without them still renders every card, with "No proving run on file". `fineness` maps an open amendment's
+ * id to the Fineness Check of the charter as it would read with that amendment accepted.
+ */
+export function AmendmentList({
+  proposals,
+  charter,
+  provingRuns = [],
+  fineness,
+}: {
+  proposals: CharterAmendment[];
+  charter: ProcessCharter;
+  provingRuns?: readonly ProvingRun[];
+  fineness?: ReadonlyMap<string, HypotheticalFineness>;
+}) {
   if (proposals.length === 0) {
     return (
       <EmptyState title="No charter amendments">
-        When a reviewer overrides the agents (a different decision, or a payout more than 5% off), the assayer proposes a change to the Process Charter here.
+        When a reviewer overrides the agents (a different decision, or a payout more than 5% off), the assayer proposes a change to the Process Charter here. A what-if filed from
+        Process Insights, or a finding filed from the Sourcebook, appears here as well.
       </EmptyState>
     );
   }
@@ -110,7 +166,7 @@ export function AmendmentList({ proposals, charter }: { proposals: CharterAmendm
     <div className="stack">
       <CharterStyles />
       {[...open, ...resolved].map((p) => (
-        <ProposalCard key={p.id} proposal={p} charter={charter} />
+        <ProposalCard key={p.id} proposal={p} charter={charter} provingRuns={provingRuns} fineness={fineness?.get(p.id)} />
       ))}
     </div>
   );

@@ -4,6 +4,7 @@ import { getMeridian } from "@/core/runtime";
 import { STEP_ORDER } from "@/agents/registry";
 import { aggregateConformance } from "@/agents/assayer";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Badge, Card, KpiTile, PageHeader } from "@/components/ui";
 import { ConformanceHeatmap } from "@/components/charter/ConformanceHeatmap";
 import { CalibrationLogTable } from "@/components/charter/CalibrationLogTable";
@@ -11,6 +12,7 @@ import { CharterCanvas } from "@/components/charter/CharterCanvas";
 import { CharterChangelog } from "@/components/charter/CharterChangelog";
 import { NodeDetails } from "@/components/charter/NodeDetails";
 import { AmendmentList } from "@/components/charter/AmendmentList";
+import { assessHypothetical, type HypotheticalFineness } from "@/components/insights/ProvingRunPanel";
 import { formatDateTime, formatPercent } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -19,13 +21,25 @@ export const metadata: Metadata = { title: "Process Charter" };
 
 export default async function AssayerPage() {
   const svc = getMeridian();
-  const [charter, claims, decisions, proposals] = await Promise.all([svc.getCharter(), svc.listClaims(), svc.listCalibrations(), svc.listAmendments()]);
+  const [charter, claims, decisions, proposals, provingRuns] = await Promise.all([
+    svc.getCharter(),
+    svc.listClaims(),
+    svc.listCalibrations(),
+    svc.listAmendments(),
+    svc.listProvingRuns(),
+  ]);
   const agentNames: Record<string, string> = Object.fromEntries(svc.agents().map((a) => [a.id, a.name]));
   const conformance = aggregateConformance(claims, charter);
   const controlCount = charter.nodes.reduce((sum, n) => sum + n.controls.length, 0);
   const openProposals = proposals.filter((p) => p.status === "proposed").length;
   const agreed = decisions.filter((d) => d.agreed).length;
   const totalDeviations = conformance.reduce((sum, r) => sum + r.deviations, 0);
+  // For each open amendment: the well-formedness checks of the charter as it would read if the amendment were accepted.
+  const fineness = new Map<string, HypotheticalFineness>();
+  for (const proposal of proposals.filter((p) => p.status === "proposed")) {
+    const assessed = await assessHypothetical(charter, proposal.change, proposals);
+    if (assessed) fineness.set(proposal.id, assessed);
+  }
 
   return (
     <div className="stack">
@@ -87,7 +101,11 @@ export default async function AssayerPage() {
         <h2 className="section-title" id="proposals-title">
           Charter amendments ({openProposals} open)
         </h2>
-        <AmendmentList proposals={proposals} charter={charter} />
+        <p className="small muted">
+          A proving run replays past claims against a proposed change before anyone decides. It shows which claims would have been routed to a person, not what that person would have
+          decided, and only the three routing thresholds can be measured. What-if runs, worked paths and version comparisons are in <Link href="/insights">Process Insights</Link>.
+        </p>
+        <AmendmentList proposals={proposals} charter={charter} provingRuns={provingRuns} fineness={fineness} />
       </section>
 
       <Card id="changelog" title="Changelog" subtitle={`Current version v${charter.version}`}>
