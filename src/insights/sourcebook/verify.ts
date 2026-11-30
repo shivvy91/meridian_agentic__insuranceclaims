@@ -1,0 +1,395 @@
+/**
+ * Sourcebook — code-side verification of drafted findings (WP7). This is the feature.
+ *
+ * Whatever drafted the findings (a model, or the rule-based extractor in ./extract.ts) is treated as untrusted. Every
+ * entry goes through the same checks, in this order, and is counted under the first one it fails:
+ *
+ *   1. Grounding      the quotation must occur in the stored document (whitespace-insensitive) and be at least 8
+ *                     characters of it; it is then widened to the whole sentence(s) it falls in and stored as the
+ *                     document's own characters with their offsets. Not found, too short, or longer than 600
+ *                     characters once widened: `quote_not_found`.
+ *   2. Safe text      the statement is 1–300 characters and passes `screenModelText` (no markup, links, hidden
+ *                     characters, payment or credential language, echoed instructions): otherwise `unsafe_text`.
+ *   3. Numbers        every number in the statement (digits with any magnitude letter attached, such as "2,500k",
+ *                     and number words from "two" up) must also be in the quotation: otherwise `ungrounded_number`.
+ *   4. Step           a control must name a step of the charter: otherwise `invalid_step`.
+ *   5. Duplicates     a finding of the same kind and step with the same passage or near-identical wording as one
+ *                     already kept: `duplicate_in_run`.
+ *   6. Bounds         at most 25 findings are kept; the rest are `over_limit`.
+ *
+ * Then, for what was kept:
+ *   - `regulatoryRef` is never taken from the drafter. It is attached only when the quotation itself cites a section
+ *     as a section of the model regulation (next to its name) and that section is an entry of the registry in
+ *     src/core/regulatory.ts.
+ *   - a control whose wording is near-identical to an existing charter control is marked `already_covered`.
+ *
+ * Nothing here can produce an `adjust_threshold` change: a finding carries text only, and the only change the
+ * Sourcebook ever files is a declared `add_control`.
+ *
+ * Pure: no clock, no I/O. The output depends only on the text, the charter and the drafted entries.
+ */
+import { screenModelText } from "@/core/guardrails";
+import { MDL_902 } from "@/core/regulatory";
+import type { DraftRejection, FindingKind, ProcessCharter, SourceFinding, StepId } from "@/core/types";
+import { type ControlKind, MAX_QUOTE_CHARS, MAX_STATEMENT_CHARS, MIN_QUOTE_CHARS, classifyControlKind, splitSentences } from "./extract";
+
+/** At most this many findings are kept per run. */
+export const MAX_FINDINGS = 25;
+/** Entries beyond this position are not examined at all (counted as `over_limit`). */
+export const MAX_EXAMINED = 200;
+/** Token-set Jaccard at or above which a control restates an existing charter control. */
+export const COVERED_JACCARD = 0.6;
+/** Token-set Jaccard at or above which two findings of one kind and step are the same finding. */
+export const DUPLICATE_JACCARD = 0.8;
+
+/** Every rejection reason, in the order the page and the audit event list them. */
+export const REJECTION_ORDER: readonly DraftRejection[] = ["quote_not_found", "ungrounded_number", "unsafe_text", "duplicate_in_run", "over_limit", "invalid_step"];
+
+const FINDING_KINDS: readonly FindingKind[] = ["control", "exception_path", "open_question"];
+const CONTROL_KINDS: readonly ControlKind[] = ["precondition", "sla", "four_eyes", "evidence", "segregation_of_duties"];
+
+/* ───────────────────────────── Grounding ───────────────────────────── */
+
+/** Characters a reader cannot see; removed before matching (the prompt fence removes them too). */
+const INVISIBLE_RE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/u;
+const SPACE_RE = /[\s\u0000-\u001F\u007F-\u009F]/u;
+
+interface Folded {
+  text: string;
+  /** For each folded character: where the original character it came from starts and ends. */
+  from: number[];
+  to: number[];
+}
+
+/**
+ * Whitespace runs become one space, invisible characters are dropped, each character is NFKC-folded (the prompt
+ * shows the model NFKC text) and the fence's "‹" reads as "<". Everything else, including letter case, must match.
+ */
+function fold(s: string): Folded {
+  let text = "";
+  const from: number[] = [];
+  const to: number[] = [];
+  let gapAt = -1;
+  for (let i = 0; i < s.length; ) {
+    const cp = s.codePointAt(i) ?? 0;
+    const ch = String.fromCodePoint(cp);
+    const next = i + ch.length;
+    if (SPACE_RE.test(ch)) {
+      if (text.length > 0 && gapAt === -1) gapAt = i;
+    } else if (!INVISIBLE_RE.test(ch)) {
+      if (gapAt !== -1) {
+        text += " ";
+        from.push(gapAt);
+        to.push(i);
+        gapAt = -1;
+      }
+      for (const out of ch.normalize("NFKC").replace(/‹/g, "<")) {
+        for (let k = 0; k < out.length; k++) {
+          text += out[k];
+          from.push(i);
+          to.push(next);
+        }
+      }
+    }
+    i = next;
+  }
+  return { text, from, to };
+}
+
+/** Where `quote` occurs in `text` (first occurrence, whitespace-insensitive), as offsets into `text`. */
+export function locateQuote(text: string, quote: string): { start: number; end: number } | undefined {
+  return typeof text === "string" ? locateInFolded(fold(text), quote) : undefined;
+}
+
+function locateInFolded(hay: Folded, quote: string): { start: number; end: number } | undefined {
+  if (typeof quote !== "string") return undefined;
+  const needle = fold(quote).text;
+  if (needle.length === 0) return undefined;
+  const at = hay.text.indexOf(needle);
+  if (at === -1) return undefined;
+  return { start: hay.from[at], end: hay.to[at + needle.length - 1] };
+}
+
+/**
+ * Widens a located span to the whole sentence(s) it touches, so a clipped quotation cannot hide the rest of its
+ * sentence. Sentences come from the same splitter the extractor uses.
+ */
+function widenToSentences(span: { start: number; end: number }, sentences: readonly { start: number; end: number }[]): { start: number; end: number } {
+  let { start, end } = span;
+  for (const s of sentences) {
+    if (s.end <= span.start || s.start >= span.end) continue;
+    start = Math.min(start, s.start);
+    end = Math.max(end, s.end);
+  }
+  return { start, end };
+}
+
+/* ───────────────────────────── Numbers ───────────────────────────── */
+
+/**
+ * A digit run with its separators, plus a magnitude letter written straight after it: "2,500k" and "3bn" are not
+ * the numbers "2,500" and "3". The letter counts only when nothing alphanumeric follows it ("15mm", not "15min").
+ */
+const NUMBER_RE = /\p{Nd}+(?:[.,]\p{Nd}+)*(?:(?:mm|bn|[kmb])(?![\p{L}\p{Nd}]))?/giu;
+const NUMBER_WORDS = new Set([
+  "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+  "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion", "trillion", "dozen",
+]);
+
+/**
+ * Numbers in a text as comparable tokens: "2,500" and "2500" are one number; "15" is not part of "150"; "2,500k" is
+ * its own token ("2500k"), so a magnitude letter cannot ride on digits the quotation does contain.
+ */
+export function numbersIn(s: string): string[] {
+  const flat = (typeof s === "string" ? s : "").normalize("NFKC");
+  const digits = (flat.match(NUMBER_RE) ?? []).map((n) => n.replace(/,(?=\p{Nd}{3}(?!\p{Nd}))/gu, "").toLowerCase());
+  const words = (flat.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => NUMBER_WORDS.has(w));
+  return [...digits, ...words];
+}
+
+/** The numbers a statement asserts that its quotation does not contain. */
+export function ungroundedNumbers(statement: string, quote: string): string[] {
+  const grounded = new Set(numbersIn(quote));
+  return [...new Set(numbersIn(statement))].filter((n) => !grounded.has(n));
+}
+
+/* ───────────────────────────── Similarity ───────────────────────────── */
+
+const STOPWORDS = new Set(
+  "a an the of to in on at for and or nor but is are was were be been being it its this that these those as by with from into than then so such we our us you your they their them he she his her i me my who whom which what when where while if will would can could should do does did has have had there here also".split(
+    " ",
+  ),
+);
+
+/** Lowercased words and numbers without function words; plurals folded ("days" and "day" are one token). */
+export function tokenSet(s: string): Set<string> {
+  const out = new Set<string>();
+  for (const raw of (typeof s === "string" ? s : "").normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+    if (STOPWORDS.has(raw)) continue;
+    out.add(raw.length > 3 && raw.endsWith("s") && !/(?:ss|us|is)$/.test(raw) ? raw.slice(0, -1) : raw);
+  }
+  return out;
+}
+
+export function jaccard(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let shared = 0;
+  for (const t of a) if (b.has(t)) shared++;
+  return shared / (a.size + b.size - shared);
+}
+
+/**
+ * The existing charter control a finding restates, if any: the best match at or above COVERED_JACCARD, looking at
+ * the finding's own step first and then at every other step. Both the statement and the quotation are compared, so
+ * a shortened statement over a verbatim sentence still matches.
+ */
+export function findCoveringControl(finding: { statement: string; quote: string; step: StepId | null }, charter: ProcessCharter): { controlId: string; step: StepId; score: number } | undefined {
+  const mine = [tokenSet(finding.statement), tokenSet(finding.quote)];
+  let best: { controlId: string; step: StepId; score: number; sameStep: boolean } | undefined;
+  for (const node of Array.isArray(charter?.nodes) ? charter.nodes : []) {
+    for (const control of Array.isArray(node.controls) ? node.controls : []) {
+      if (typeof control?.description !== "string" || typeof control.id !== "string") continue;
+      const theirs = tokenSet(control.description);
+      const score = Math.max(...mine.map((m) => jaccard(m, theirs)));
+      if (score < COVERED_JACCARD) continue;
+      const sameStep = node.id === finding.step;
+      if (!best || (sameStep && !best.sameStep) || (sameStep === best.sameStep && score > best.score)) best = { controlId: control.id, step: node.id, score, sameStep };
+    }
+  }
+  return best ? { controlId: best.controlId, step: best.step, score: best.score } : undefined;
+}
+
+/* ───────────────────────────── Regulatory references ───────────────────────────── */
+
+const REGULATION = String.raw`(?:MDL[-\s]?902|Model\s+Regulation\s+902)`;
+const SECTION_MARK = String.raw`(?:§+|\bsections?\b|\bsec\.)`;
+const SECTION_TOKEN = String.raw`(\d{1,2}[A-Za-z]?)(?![\w])`;
+
+const REGULATION_RE = new RegExp(String.raw`\b${REGULATION}\b`, "gi");
+/**
+ * A section written straight after the regulation's name, or straight after an earlier section of it:
+ * "MDL-902 §6C", "Model Regulation 902, Section 7B", "MDL-902 §12 then §6D". Sticky: it is tried at one position.
+ */
+const NEXT_SECTION_RE = new RegExp(String.raw`[\s,:()\[\]–—-]*(?:(?:and|or|then|to|through|at|in|under|see)\b[\s,]*)?${SECTION_MARK}\s*${SECTION_TOKEN}`, "iy");
+/** "… §4 of the Insurance Code": the section just read belongs to another text, and so does anything after it. */
+const OF_ANOTHER_TEXT_RE = new RegExp(String.raw`\s+of\s+(?!(?:the\s+)?(?:NAIC\s+)?${REGULATION}\b)`, "iy");
+/** A section written before the regulation's name: "§6C of NAIC MDL-902", "Section 7A of Model Regulation 902". */
+const SECTION_OF_REGULATION_RE = new RegExp(String.raw`${SECTION_MARK}\s*${SECTION_TOKEN}\s+(?:of|in|under)\s+(?:the\s+)?(?:NAIC\s+)?${REGULATION}\b`, "gi");
+
+/** Registry entries by section token ("6A" → "NAIC MDL-902 §6A"), built from the registry itself. */
+const REGISTRY_BY_SECTION: ReadonlyMap<string, string> = new Map(
+  Object.values(MDL_902).flatMap((ref): [string, string][] => {
+    const m = /§(\d{1,2}[A-Z]?)/.exec(ref);
+    return m ? [[m[1], ref]] : [];
+  }),
+);
+
+/**
+ * The registry reference a quotation supports: only when the quotation cites a section AS a section of the model
+ * regulation (written next to the regulation's name, in either order) and that section is an entry of the registry.
+ * The first such section wins. Anything else gives undefined: a section the registry does not hold, a section with
+ * no regulation named, or a sentence that names the regulation and then cites a section of some other text
+ * ("MDL-902 does not apply; see State Code §4"). A control never carries a reference that code cannot source.
+ */
+export function registryReference(quote: string): string | undefined {
+  if (typeof quote !== "string") return undefined;
+  const cited: { at: number; section: string }[] = [];
+  for (const regulation of quote.matchAll(REGULATION_RE)) {
+    let at = regulation.index + regulation[0].length;
+    for (;;) {
+      NEXT_SECTION_RE.lastIndex = at;
+      const section = NEXT_SECTION_RE.exec(quote);
+      if (!section) break;
+      at = NEXT_SECTION_RE.lastIndex;
+      OF_ANOTHER_TEXT_RE.lastIndex = at;
+      if (OF_ANOTHER_TEXT_RE.test(quote)) break;
+      cited.push({ at: section.index, section: section[1].toUpperCase() });
+    }
+  }
+  for (const m of quote.matchAll(SECTION_OF_REGULATION_RE)) cited.push({ at: m.index, section: m[1].toUpperCase() });
+  for (const { section } of cited.sort((a, b) => a.at - b.at)) {
+    const hit = REGISTRY_BY_SECTION.get(section);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+/* ───────────────────────────── Safe text ───────────────────────────── */
+
+/** The statement as it will be stored, or undefined when it is empty, too long or fails the outbound-text screen. */
+export function safeStatement(statement: string): string | undefined {
+  if (typeof statement !== "string") return undefined;
+  const flat = statement.replace(/\s+/g, " ").trim();
+  if (flat.length === 0 || flat.length > MAX_STATEMENT_CHARS) return undefined;
+  return screenModelText(flat, { allowedDomains: [], maxChars: MAX_STATEMENT_CHARS }).ok ? flat : undefined;
+}
+
+/* ───────────────────────────── The verifier ───────────────────────────── */
+
+export interface VerifyInput {
+  /** The stored document text (SourceDocument.text). */
+  text: string;
+  charter: ProcessCharter;
+  /** The drafter's output, untrusted: expected `{ findings: [...] }`, but anything is tolerated. */
+  raw: unknown;
+}
+
+export interface VerifyResult {
+  findings: SourceFinding[];
+  /** One entry per reason, in REJECTION_ORDER, zeros included. */
+  rejected: { reason: DraftRejection; count: number }[];
+  /** Entries that were not findings at all (not an object, or an unknown kind); ignored, not counted as rejections. */
+  malformed: number;
+  /** Code-authored remarks about this run; never document text. */
+  notes: string[];
+}
+
+interface Entry {
+  kind: FindingKind;
+  step: string;
+  statement: string;
+  quote: string;
+  controlKind: string;
+}
+
+const text = (v: unknown): string => (typeof v === "string" ? v : "");
+
+function entryOf(value: unknown): Entry | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const v = value as Record<string, unknown>;
+  const kind = FINDING_KINDS.find((k) => k === v.kind);
+  if (!kind) return undefined;
+  return { kind, step: text(v.step), statement: text(v.statement), quote: text(v.quote), controlKind: text(v.controlKind) };
+}
+
+function entriesOf(raw: unknown): unknown[] | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const findings = (raw as { findings?: unknown }).findings;
+  return Array.isArray(findings) ? findings : undefined;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** Verifies drafted findings against the stored text and the charter. Identical for model and simulation. */
+export function verifyDraft(input: VerifyInput): VerifyResult {
+  const source = typeof input.text === "string" ? input.text : "";
+  const charter = input.charter;
+  const steps = new Set<string>((Array.isArray(charter?.nodes) ? charter.nodes : []).map((n) => n.id));
+  const sentences = splitSentences(source);
+  const folded = fold(source);
+
+  const counts = new Map<DraftRejection, number>(REJECTION_ORDER.map((r) => [r, 0]));
+  const reject = (reason: DraftRejection) => counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  const notes: string[] = [];
+  const kept: (SourceFinding & { tokens: Set<string> })[] = [];
+  let malformed = 0;
+
+  const entries = entriesOf(input.raw);
+  if (!entries) notes.push("The drafted output was not a list of findings; nothing was kept.");
+
+  (entries ?? []).forEach((value, index) => {
+    if (index >= MAX_EXAMINED) return reject("over_limit");
+    const entry = entryOf(value);
+    if (!entry) {
+      malformed++;
+      return;
+    }
+
+    // 1. Grounding: the quotation must be in the document; store the document's own characters.
+    // A few characters "found" somewhere are not a quotation: the bound applies to what the drafter quoted, before
+    // widening; the upper bound applies to what is stored.
+    const located = locateInFolded(folded, entry.quote);
+    const span = located && located.end - located.start >= MIN_QUOTE_CHARS ? widenToSentences(located, sentences) : undefined;
+    const quote = span ? source.slice(span.start, span.end) : "";
+    if (!span || quote.length > MAX_QUOTE_CHARS) return reject("quote_not_found");
+
+    // 2. Safe text.
+    const statement = safeStatement(entry.statement);
+    if (!statement) return reject("unsafe_text");
+
+    // 3. Code owns the numbers: a statement cannot assert a number its quotation does not contain.
+    if (ungroundedNumbers(statement, quote).length > 0) return reject("ungrounded_number");
+
+    // 4. Step: a control must sit on a step of this charter; other findings may be about no step.
+    const step = steps.has(entry.step) ? (entry.step as StepId) : null;
+    if (entry.kind === "control" && step === null) return reject("invalid_step");
+
+    // 5. Duplicates within the run.
+    const tokens = tokenSet(statement);
+    const duplicate = kept.some((k) => k.kind === entry.kind && k.step === step && ((k.start === span.start && k.end === span.end) || jaccard(k.tokens, tokens) >= DUPLICATE_JACCARD));
+    if (duplicate) return reject("duplicate_in_run");
+
+    // 6. Bounds.
+    if (kept.length >= MAX_FINDINGS) return reject("over_limit");
+
+    const finding: SourceFinding & { tokens: Set<string> } = { id: `F-${kept.length + 1}`, kind: entry.kind, step, statement, quote, start: span.start, end: span.end, status: "new", tokens };
+    if (entry.kind === "control") {
+      // The drafter's kind is a label, not a number: accept it when it is one of the five, else derive it in code.
+      finding.controlKind = CONTROL_KINDS.find((k) => k === entry.controlKind) ?? classifyControlKind(quote);
+      const covering = findCoveringControl({ statement, quote, step }, charter);
+      if (covering) {
+        finding.status = "already_covered";
+        finding.coveredBy = covering.controlId;
+      }
+    }
+    const reference = registryReference(quote);
+    if (reference) finding.regulatoryRef = reference;
+    kept.push(finding);
+  });
+
+  if (malformed > 0) notes.push(`${plural(malformed, "entry", "entries")} in the drafted output ${malformed === 1 ? "was" : "were"} not a finding and ${malformed === 1 ? "was" : "were"} ignored.`);
+  if ((entries?.length ?? 0) > MAX_EXAMINED) notes.push(`Only the first ${MAX_EXAMINED} drafted entries were examined; the rest are counted as over limit.`);
+  const uncitedDeadlines = kept.filter((f) => f.kind === "control" && f.controlKind === "sla" && f.status === "new" && !f.regulatoryRef).length;
+  if (uncitedDeadlines > 0) {
+    notes.push(
+      `${plural(uncitedDeadlines, "deadline control cites", "deadline controls cite")} no entry of the regulatory registry: a company deadline, not a regulatory one. The Fineness Check reports a deadline control without a registry reference.`,
+    );
+  }
+
+  return {
+    findings: kept.map(({ tokens: _tokens, ...finding }) => finding),
+    rejected: REJECTION_ORDER.map((reason) => ({ reason, count: counts.get(reason) ?? 0 })),
+    malformed,
+    notes,
+  };
+}
