@@ -2150,7 +2150,7 @@ time {
 }
 
 /* Links inside running text are underlined, so they are not told apart by colour alone */
-:where(p, li, dd, .callout, .page-subtitle, .card-subtitle) a:not(.btn):not(.pill) {
+:where(main) :where(p, li, dd, .callout, .page-subtitle, .card-subtitle) a:not(.btn):not(.pill):not(.nav-link) {
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 2px;

@@ -79,6 +79,8 @@ the research showed commercial process-intelligence tooling grading or conforman
 which Meridian does on every claim. What this mirrors and what it does not, with source confidence:
 [docs/insights](docs/insights/README.md).
 
+<img src="docs/media/insights-walkthrough.gif" width="880" alt="Process Insights tour on the synthetic Proving Cohort: worked paths, dwell and rework, a what-if proving run at a $1,250 straight-through limit, the charter redline and version cohorts, the generated dossier, and Sourcebook findings with verified quotations" />
+
 | Worked Paths | Proving Run |
 |---|---|
 | ![Worked Paths](docs/media/screenshots/insights-paths.jpg) | ![Proving Run](docs/media/screenshots/insights-proving.jpg) |
