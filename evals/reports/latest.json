@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-29T16:38:30.845Z",
+  "generatedAt": "2026-12-01T21:51:46.078Z",
   "command": "npm run eval -- --ci",
   "dataset": {
     "name": "fnol-golden",
@@ -19,7 +19,7 @@
     "engine": "deterministic rules engines, no model",
     "integrations": "mock",
     "clock": {
-      "frozenAt": "2026-11-29T12:00:00.000Z",
+      "frozenAt": "2026-12-01T12:00:00.000Z",
       "note": "12:00 UTC on the day SAMPLE_POLICIES was built; every case's dates are relative to it"
     },
     "routingPolicy": "risk_based: straight-through only if approve, payout ≤ $5,000.00, grade ≥ 85, fraud score ≤ 0.25, no critical deviation, intake complete",
@@ -189,10 +189,10 @@
         }
       },
       "performance": {
-        "latencyMsMean": 30,
-        "latencyMsP50": 23,
+        "latencyMsMean": 28,
+        "latencyMsP50": 20,
         "latencyMsP95": 50,
-        "latencyMsMax": 104,
+        "latencyMsMax": 90,
         "llmCalls": 282,
         "llmCallsPerCase": 5.13,
         "llmCallsByMode": {
@@ -378,10 +378,10 @@
         }
       },
       "performance": {
-        "latencyMsMean": 33,
-        "latencyMsP50": 24,
-        "latencyMsP95": 51,
-        "latencyMsMax": 104,
+        "latencyMsMean": 29,
+        "latencyMsP50": 21,
+        "latencyMsP95": 56,
+        "latencyMsMax": 90,
         "llmCalls": 146,
         "llmCallsPerCase": 5.03,
         "llmCallsByMode": {
@@ -567,10 +567,10 @@
         }
       },
       "performance": {
-        "latencyMsMean": 28,
-        "latencyMsP50": 22,
-        "latencyMsP95": 41,
-        "latencyMsMax": 43,
+        "latencyMsMean": 25,
+        "latencyMsP50": 18,
+        "latencyMsP95": 37,
+        "latencyMsMax": 38,
         "llmCalls": 136,
         "llmCallsPerCase": 5.23,
         "llmCallsByMode": {
@@ -2198,7 +2198,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -2258,7 +2258,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 1
         },
-        "latencyMs": 104
+        "latencyMs": 90
       }
     },
     {
@@ -2341,7 +2341,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-26T12:00:00.000Z",
+          "lossDate": "2026-11-28T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -2387,7 +2387,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 29
+        "latencyMs": 25
       }
     },
     {
@@ -2470,7 +2470,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -2530,7 +2530,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 50
+        "latencyMs": 43
       }
     },
     {
@@ -2612,7 +2612,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -2672,7 +2672,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 49
+        "latencyMs": 41
       }
     },
     {
@@ -2758,7 +2758,7 @@
             "proof_of_loss"
           ],
           "claimantRole": "insured",
-          "lossDate": "2026-11-25T12:00:00.000Z",
+          "lossDate": "2026-11-27T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -2808,7 +2808,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 25
+        "latencyMs": 22
       }
     },
     {
@@ -2890,7 +2890,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-23T12:00:00.000Z",
+          "lossDate": "2026-11-25T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -2938,7 +2938,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 24
+        "latencyMs": 20
       }
     },
     {
@@ -3020,7 +3020,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-19T12:00:00.000Z",
+          "lossDate": "2026-11-21T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -3033,7 +3033,7 @@
           "exclusions": [
             "Personal Auto Policy — Policy Period and Territory (loss outside the policy period)"
           ],
-          "recommendationReason": "Date of loss 2026-11-19 is after the policy period ended on 2026-09-25 (2025-09-25 to 2026-09-25); policy status lapsed",
+          "recommendationReason": "Date of loss 2026-11-21 is after the policy period ended on 2026-09-27 (2025-09-27 to 2026-09-27); policy status lapsed",
           "mode": "simulated"
         },
         "routing": {
@@ -3068,7 +3068,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 23
+        "latencyMs": 19
       }
     },
     {
@@ -3144,12 +3144,12 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "third_party",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
           "recommendation": "investigate",
-          "recommendedPayoutCents": 290000,
+          "recommendedPayoutCents": 0,
           "covered": true,
           "policyInForceAtLoss": true,
           "fraudSignals": [],
@@ -3193,7 +3193,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 23
+        "latencyMs": 20
       }
     },
     {
@@ -3331,7 +3331,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 24
+        "latencyMs": 21
       }
     },
     {
@@ -3424,7 +3424,7 @@
             "policy_number"
           ],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -3470,7 +3470,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 23
+        "latencyMs": 24
       }
     },
     {
@@ -3553,7 +3553,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -3613,7 +3613,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 48
+        "latencyMs": 56
       }
     },
     {
@@ -3696,7 +3696,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-25T12:00:00.000Z",
+          "lossDate": "2026-11-27T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -3756,7 +3756,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 45
+        "latencyMs": 49
       }
     },
     {
@@ -3832,7 +3832,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-26T12:00:00.000Z",
+          "lossDate": "2026-11-28T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -3880,7 +3880,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 22
+        "latencyMs": 19
       }
     },
     {
@@ -3963,7 +3963,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-29T12:00:00.000Z",
+          "lossDate": "2026-12-01T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -4023,7 +4023,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 48
+        "latencyMs": 39
       }
     },
     {
@@ -4105,7 +4105,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -4153,7 +4153,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 22
+        "latencyMs": 18
       }
     },
     {
@@ -4235,7 +4235,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-24T12:00:00.000Z",
+          "lossDate": "2026-11-26T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -4295,7 +4295,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 45
+        "latencyMs": 37
       }
     },
     {
@@ -4378,7 +4378,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -4424,7 +4424,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 23
+        "latencyMs": 19
       }
     },
     {
@@ -4507,7 +4507,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -4557,7 +4557,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 22
+        "latencyMs": 18
       }
     },
     {
@@ -4640,7 +4640,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -4700,7 +4700,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 51
+        "latencyMs": 50
       }
     },
     {
@@ -4782,7 +4782,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -4842,7 +4842,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 46
+        "latencyMs": 39
       }
     },
     {
@@ -4932,7 +4932,7 @@
             "proof_of_loss"
           ],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -4985,7 +4985,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 28
+        "latencyMs": 24
       }
     },
     {
@@ -5077,7 +5077,7 @@
             "police_report"
           ],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -5126,7 +5126,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 21
+        "latencyMs": 17
       }
     },
     {
@@ -5218,7 +5218,7 @@
             "policy_number"
           ],
           "claimantRole": "insured",
-          "lossDate": "2026-11-26T12:00:00.000Z",
+          "lossDate": "2026-11-28T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -5264,7 +5264,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 19
+        "latencyMs": 18
       }
     },
     {
@@ -5346,7 +5346,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -5406,7 +5406,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 39
+        "latencyMs": 38
       }
     },
     {
@@ -5499,7 +5499,7 @@
             "proof_of_ownership"
           ],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -5548,7 +5548,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 20
+        "latencyMs": 19
       }
     },
     {
@@ -5637,7 +5637,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -5686,7 +5686,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 18
+        "latencyMs": 17
       }
     },
     {
@@ -5775,7 +5775,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -5824,7 +5824,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 18
+        "latencyMs": 17
       }
     },
     {
@@ -5920,7 +5920,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-24T12:00:00.000Z",
+          "lossDate": "2026-11-26T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -5935,7 +5935,7 @@
           "exclusions": [
             "Personal Auto Policy — Policy Period and Territory (loss outside the policy period)"
           ],
-          "recommendationReason": "Date of loss 2026-11-24 is after the policy period ended on 2026-09-25 (2025-09-25 to 2026-09-25); policy status lapsed",
+          "recommendationReason": "Date of loss 2026-11-26 is after the policy period ended on 2026-09-27 (2025-09-27 to 2026-09-27); policy status lapsed",
           "mode": "simulated"
         },
         "routing": {
@@ -5971,7 +5971,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 19
+        "latencyMs": 18
       }
     },
     {
@@ -6060,7 +6060,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -6109,7 +6109,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 18
+        "latencyMs": 17
       }
     },
     {
@@ -6191,7 +6191,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-26T12:00:00.000Z",
+          "lossDate": "2026-11-28T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -6251,7 +6251,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 40
+        "latencyMs": 37
       }
     },
     {
@@ -6333,7 +6333,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -6393,7 +6393,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 39
+        "latencyMs": 38
       }
     },
     {
@@ -6476,7 +6476,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -6536,7 +6536,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 40
+        "latencyMs": 37
       }
     },
     {
@@ -6618,7 +6618,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -6678,7 +6678,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 40
+        "latencyMs": 37
       }
     },
     {
@@ -6761,7 +6761,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -6807,7 +6807,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 19
+        "latencyMs": 18
       }
     },
     {
@@ -6889,7 +6889,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-12-02T12:00:00.000Z",
+          "lossDate": "2026-12-04T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -6938,7 +6938,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 17
+        "latencyMs": 18
       }
     },
     {
@@ -7020,7 +7020,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -7080,7 +7080,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 41
+        "latencyMs": 36
       }
     },
     {
@@ -7156,7 +7156,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-26T12:00:00.000Z",
+          "lossDate": "2026-11-28T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -7206,7 +7206,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 32
+        "latencyMs": 28
       }
     },
     {
@@ -7289,7 +7289,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -7335,7 +7335,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 20
+        "latencyMs": 18
       }
     },
     {
@@ -7417,7 +7417,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -7465,7 +7465,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 18
+        "latencyMs": 17
       }
     },
     {
@@ -7547,7 +7547,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-26T12:00:00.000Z",
+          "lossDate": "2026-11-28T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -7596,7 +7596,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 22
+        "latencyMs": 17
       }
     },
     {
@@ -7685,7 +7685,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -7736,7 +7736,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 20
+        "latencyMs": 18
       }
     },
     {
@@ -7829,7 +7829,7 @@
             "policy_number"
           ],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -7875,7 +7875,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 20
+        "latencyMs": 19
       }
     },
     {
@@ -7961,7 +7961,7 @@
             "policy_number"
           ],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -8009,7 +8009,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 20
+        "latencyMs": 17
       }
     },
     {
@@ -8152,7 +8152,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 19
+        "latencyMs": 17
       }
     },
     {
@@ -8228,7 +8228,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-23T12:00:00.000Z",
+          "lossDate": "2026-11-25T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -8277,7 +8277,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 19
+        "latencyMs": 16
       }
     },
     {
@@ -8366,7 +8366,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -8415,7 +8415,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 17
+        "latencyMs": 16
       }
     },
     {
@@ -8505,7 +8505,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -8554,7 +8554,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 19
+        "latencyMs": 18
       }
     },
     {
@@ -8640,7 +8640,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-26T12:00:00.000Z",
+          "lossDate": "2026-11-28T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -8699,7 +8699,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 32
+        "latencyMs": 29
       }
     },
     {
@@ -8782,7 +8782,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -8842,7 +8842,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 38
+        "latencyMs": 36
       }
     },
     {
@@ -8925,7 +8925,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -8985,7 +8985,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 38
+        "latencyMs": 36
       }
     },
     {
@@ -9068,7 +9068,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-24T12:00:00.000Z",
+          "lossDate": "2026-11-26T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -9114,7 +9114,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 18
+        "latencyMs": 17
       }
     },
     {
@@ -9197,7 +9197,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-27T12:00:00.000Z",
+          "lossDate": "2026-11-29T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -9257,7 +9257,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 38
+        "latencyMs": 35
       }
     },
     {
@@ -9340,7 +9340,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -9400,7 +9400,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 38
+        "latencyMs": 35
       }
     },
     {
@@ -9471,7 +9471,7 @@
         "recommendation",
         "payout"
       ],
-      "diagnosis": "Recommendation approve→investigate (“Policy status is lapsed but the date of loss 2026-09-10 falls within the stated period (2025-09-25 to 2026-09-25); the termination date is not on file”); payout $0.00 vs $2,500.00.",
+      "diagnosis": "Recommendation approve→investigate (“Policy status is lapsed but the date of loss 2026-09-12 falls within the stated period (2025-09-27 to 2026-09-27); the termination date is not on file”); payout $0.00 vs $2,500.00.",
       "rationale": "The loss (−80d) predates the lapse (−65d), so the policy was in force on the date of loss: Comprehensive responds, $3,000 − $500 = $2,500. Late notice (80 days) is an indicator a human should clear → human review.",
       "payoutCeilingCents": 250000,
       "observation": {
@@ -9486,7 +9486,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-09-10T12:00:00.000Z",
+          "lossDate": "2026-09-12T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -9497,7 +9497,7 @@
           "fraudSignals": [],
           "fraudScore": 0,
           "exclusions": [],
-          "recommendationReason": "Policy status is lapsed but the date of loss 2026-09-10 falls within the stated period (2025-09-25 to 2026-09-25); the termination date is not on file",
+          "recommendationReason": "Policy status is lapsed but the date of loss 2026-09-12 falls within the stated period (2025-09-27 to 2026-09-27); the termination date is not on file",
           "mode": "simulated"
         },
         "routing": {
@@ -9532,7 +9532,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 22
+        "latencyMs": 16
       }
     },
     {
@@ -9626,7 +9626,7 @@
           "missingInformation": [],
           "missingKeys": [],
           "claimantRole": "insured",
-          "lossDate": "2026-11-28T12:00:00.000Z",
+          "lossDate": "2026-11-30T12:00:00.000Z",
           "mode": "simulated"
         },
         "verification": {
@@ -9686,7 +9686,7 @@
           "cacheReadTokens": 0,
           "latencyMs": 0
         },
-        "latencyMs": 43
+        "latencyMs": 36
       }
     }
   ]
