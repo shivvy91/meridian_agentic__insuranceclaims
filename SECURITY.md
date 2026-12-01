@@ -9,9 +9,9 @@ process real claimant data, real payments or real policyholder records without t
 Please **do not open a public issue** for security problems.
 
 - **Preferred:** use GitHub's private vulnerability reporting for this repository (**Security → Report a
-  vulnerability**), if the maintainers have enabled it.
-- **Otherwise:** email **`security@<maintainer-domain>`**. *(Placeholder: the repository owner replaces this with a
-  monitored address before publishing.)*
+  vulnerability**).
+- **Otherwise:** contact the repository owner through the contact details on their GitHub profile and ask for a private
+  channel. Do not include exploit details in that first message.
 
 Include the affected version or commit, the component (for example `src/core/ledger.ts` or
 `src/app/api/webhooks/stripe/route.ts`), reproduction steps, and the impact you observed. Proof-of-concept code is

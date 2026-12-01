@@ -176,8 +176,7 @@ The Vercel deployment is a **read-only public showcase**: its build (`npm run ve
 some Sourcebook and Proving Run activity into a snapshot, and each fresh instance copies it into its empty store, so
 every page, Process Insights included, is populated with synthetic data. Visitors without an admin session see a
 read-only notice; the owner signs in with `MERIDIAN_ADMIN_TOKEN` to act. Set `CRON_SECRET` and `MERIDIAN_ADMIN_TOKEN`
-(and optionally `MERIDIAN_PUBLIC_BASE_URL`) in Production, and set Vercel Authentication to *Only Preview Deployments* so the
-production domain is public. Details: [docs/DEPLOY_VERCEL.md § 14](docs/DEPLOY_VERCEL.md#14-public-showcase)
+in Production, and set Vercel Authentication to *Only Preview Deployments* so the production domain is public. Details: [docs/DEPLOY_VERCEL.md § 14](docs/DEPLOY_VERCEL.md#14-public-showcase)
 and [ADR 0016](docs/adr/0016-public-showcase-snapshot.md).
 
 Every integration defaults to mock. A live adapter is used only when its credentials are set **and** it is listed in
@@ -217,7 +216,7 @@ Commits carry `Co-Authored-By: Claude` trailers. [AGENTS.md](AGENTS.md) is the o
 | | |
 |---|---|
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Components, Process Charter, grading, HITL, ledger |
-| [ADRs](docs/adr/README.md) | 15 architecture decision records |
+| [ADRs](docs/adr/README.md) | 16 architecture decision records |
 | [Process Insights](docs/insights/README.md) | The nine features, how to see them, what they do and do not mirror, and their limits |
 | [Agent cards](docs/agents/README.md) | One card per agent: inputs, outputs, LLM use, guardrails, failure modes |
 | [EVALS](docs/EVALS.md) | Dataset design, metrics, results, known gaps |

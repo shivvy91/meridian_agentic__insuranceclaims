@@ -29,9 +29,8 @@ follows the Contributor Covenant 2.1 guidelines: correction, warning, temporary 
 
 ## Reporting
 
-Report unacceptable behavior to the maintainers at **`conduct@<maintainer-domain>`**. *(Placeholder: the repository
-owner replaces this with a monitored address before publishing.)* All complaints will be reviewed and investigated
-promptly and fairly. Maintainers will respect the privacy and security of the reporter.
+Report unacceptable behavior privately to the repository owner through the contact details on their GitHub profile.
+All complaints will be reviewed and investigated promptly and fairly. Maintainers will respect the privacy and security of the reporter.
 
 ## Attribution
 

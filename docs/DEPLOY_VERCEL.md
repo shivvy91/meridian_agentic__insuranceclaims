@@ -93,7 +93,7 @@ Mark secrets as **Sensitive** when you add them in Vercel, so their values canno
 | `MERIDIAN_ADMIN_TOKEN` | Production, Preview | **Required in production** | Mutating API routes require `Authorization: Bearer <token>` or a signed admin session cookie. Unset: routes fail closed (503) in production or with live integrations; open only for local, all-mock POC use. See [section 6](#6-admin-token). |
 | `MERIDIAN_LIVE_INTEGRATIONS` | Per environment | No | A comma-separated opt-in list: `stripe,salesforce,email,vercel`. Leave it unset for Preview, so previews never touch real systems. |
 | `MERIDIAN_DATA_DIR` | All | No | Data directory. Defaults to `/tmp/meridian` on Vercel and `./.data` locally. |
-| `MERIDIAN_PUBLIC_BASE_URL` | Production | Recommended | Base URL used in links. Defaults to `https://$VERCEL_URL`, which is the *deployment-specific* URL. Set it to your production domain. |
+| `MERIDIAN_PUBLIC_BASE_URL` | Production | Optional | Reserved for absolute links in letters and reports; parsed into the config, but no code reads it yet. Defaults to `https://$VERCEL_URL`, the *deployment-specific* URL. |
 | `MERIDIAN_SHOWCASE` | All | No | `off` stops a fresh instance from copying the showcase snapshot into its empty store (it then starts empty, as before). See [section 14](#14-public-showcase). |
 | `MERIDIAN_SHOWCASE_DIR` | All | No | Where the snapshot is read from. Defaults to `showcase/` in the deployment, written by `npm run vercel-build`. |
 
@@ -279,7 +279,7 @@ The `Database` interface in `src/core/db.ts` is async on purpose. Implement it o
 | Cron endpoint with no `CRON_SECRET` | Open | Refused (401) |
 | Data | Its own `/tmp` store, hydrated from the showcase snapshot (§14) | Its own `/tmp` store, hydrated from the showcase snapshot (§8, §14) |
 | Read-only notice | Not shown | Shown to every visitor without an admin session (§14) |
-| Suggested env | No `MERIDIAN_LIVE_INTEGRATIONS` (everything mocked), its own admin token, a `CRON_SECRET` | `CRON_SECRET`, `MERIDIAN_ADMIN_TOKEN`, `MERIDIAN_PUBLIC_BASE_URL`, and the live integrations you have chosen to enable |
+| Suggested env | No `MERIDIAN_LIVE_INTEGRATIONS` (everything mocked), its own admin token, a `CRON_SECRET` | `CRON_SECRET`, `MERIDIAN_ADMIN_TOKEN`, and the live integrations you have chosen to enable |
 
 Scope variables per environment in Project → Settings → Environment Variables. A variable added only to Production does not exist in previews.
 
@@ -411,7 +411,7 @@ Depending on the team's default, Vercel Deployment Protection can put a Vercel l
 |---|---|---|
 | `CRON_SECRET` | **Yes** (Production) | Without it the cron endpoint refuses every production request (§5). |
 | `MERIDIAN_ADMIN_TOKEN` | **Yes** (Production) | The only way for the owner to act on the deployed site. Without it every action answers 503 and nobody can sign in. |
-| `MERIDIAN_PUBLIC_BASE_URL` | Recommended | Your production domain, for links in letters and reports. |
+| `MERIDIAN_PUBLIC_BASE_URL` | No | Reserved for absolute links; no code reads it yet. |
 | `MERIDIAN_SHOWCASE` | No | `off` disables hydration (instances start empty). |
 | `MERIDIAN_SHOWCASE_DIR` | No | A different snapshot directory inside the deployment. |
 
