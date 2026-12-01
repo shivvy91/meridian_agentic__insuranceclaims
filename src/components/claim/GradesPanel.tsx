@@ -113,7 +113,7 @@ function GradeBlock({ grade, agentNames }: { grade: GradeReport; agentNames?: Re
 
 export function GradesPanel({ grades, agentNames }: { grades: GradeReport[]; agentNames?: Readonly<Record<string, string>> }) {
   if (grades.length === 0) {
-    return <EmptyState title="Not graded yet">The assayer grades the run against the Process Charter before the decision and again at close.</EmptyState>;
+    return <EmptyState title="Not graded yet">The Assayer grades the run against the Process Charter before the decision and again at close.</EmptyState>;
   }
   const [latest, ...older] = [...grades].sort((a, b) => b.gradedAt.localeCompare(a.gradedAt));
   return (

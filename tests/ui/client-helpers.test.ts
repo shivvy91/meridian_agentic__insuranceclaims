@@ -50,6 +50,32 @@ describe("callApi", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
     expect(await callApi("/x")).toMatchObject({ ok: false, status: 0 });
   });
+
+  it("explains the admin guard's refusals in plain words, and leaves other 401s and the JSON alone", async () => {
+    // No admin token configured (the public showcase): every action is switched off, so say so, not the env variable.
+    const notConfigured = { error: "MERIDIAN_ADMIN_TOKEN must be configured on a production deployment or when live integrations are enabled.", code: "admin_token_not_configured" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(notConfigured), { status: 503 })));
+    const off = await callApi("/api/demo/seed");
+    expect(off).toMatchObject({ ok: false, status: 503, data: notConfigured });
+    expect(off.message).toMatch(/^Switched off: this deployment is read-only/);
+    expect(off.message).toContain("run Meridian locally");
+    expect(off.message).not.toContain("MERIDIAN_ADMIN_TOKEN");
+
+    // requireAdmin's 401 carries WWW-Authenticate: the visitor needs an admin session, not a curl header.
+    const guard401 = { error: "This action needs an admin session: in a browser, sign in on Integrations & Ops; API clients send Authorization: Bearer <MERIDIAN_ADMIN_TOKEN>.", code: "unauthorized" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(guard401), { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="meridian"' } })));
+    const denied = await callApi("/api/demo/seed");
+    expect(denied).toMatchObject({ ok: false, status: 401, data: guard401 });
+    expect(denied.message).toBe("Actions that change data need an admin session (owner: sign in on Integrations & Ops).");
+
+    // The sign-in form's own 401 (same code, no WWW-Authenticate) keeps the server's message.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "That admin token is not valid.", code: "unauthorized" }), { status: 401 })));
+    expect((await callApi("/api/admin/session", { body: { token: "nope" } })).message).toBe("That admin token is not valid.");
+
+    // Any other 503 keeps the server's message.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Upstream down", code: "unavailable" }), { status: 503 })));
+    expect((await callApi("/x")).message).toBe("Upstream down");
+  });
 });
 
 describe("form conversions", () => {

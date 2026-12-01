@@ -28,7 +28,7 @@ import { VercelApiError } from "@/integrations/vercel";
 
 const CRON_SECRET = "cron-secret-for-tests";
 const ADMIN = "admin-token-for-tests";
-const ENV_KEYS = ["CRON_SECRET", "VERCEL_ENV", "MERIDIAN_ADMIN_TOKEN"] as const;
+const ENV_KEYS = ["CRON_SECRET", "VERCEL_ENV", "MERIDIAN_DEPLOYMENT", "MERIDIAN_ADMIN_TOKEN"] as const;
 const saved: Partial<Record<(typeof ENV_KEYS)[number], string>> = {};
 
 const sweep: SlaSweepResult = { asOf: "2026-11-29T13:00:00.000Z", examined: 3, statusLettersSent: [{ claimId: "CLM-2026-000005", communicationId: "com_1" }], breaches: [] };
@@ -121,11 +121,40 @@ describe("/api/ops/check", () => {
     }
   });
 
-  it("GET runs a first check when none is stored", async () => {
+  it("GET runs a first check when none is stored (outside production)", async () => {
     const res = await checkGET(request("/api/ops/check"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ report, fresh: true });
     expect(h.runOpsCheck).toHaveBeenCalledTimes(1);
+    // A preview deployment is not the public showcase (the runner is mocked, so nothing was stored).
+    process.env.VERCEL_ENV = "preview";
+    expect(await (await checkGET(request("/api/ops/check"))).json()).toEqual({ report, fresh: true });
+    expect(h.runOpsCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it("GET on a production deployment never runs a check: with none stored it answers report null", async () => {
+    // An anonymous read must not store a report or append an ops.check event to the read-only showcase.
+    process.env.VERCEL_ENV = "production";
+    const vercel = await checkGET(request("/api/ops/check"));
+    expect(vercel.status).toBe(200);
+    expect(await vercel.json()).toEqual({ report: null, fresh: false });
+
+    delete process.env.VERCEL_ENV;
+    process.env.MERIDIAN_DEPLOYMENT = "production";
+    expect(await (await checkGET(request("/api/ops/check"))).json()).toEqual({ report: null, fresh: false });
+    expect(h.runOpsCheck).not.toHaveBeenCalled();
+
+    // A stored report is still served, and running one stays behind the admin guard.
+    const stored: OpsReport = { ...report, id: "ops_000043", summary: "stored" };
+    const col = getDatabase(loadConfig().dataDir).collection<OpsReport>("ops_reports");
+    await col.upsert(stored);
+    try {
+      expect(await (await checkGET(request("/api/ops/check"))).json()).toEqual({ report: stored, fresh: false });
+    } finally {
+      await col.delete(stored.id);
+    }
+    expect((await checkGET(request("/api/ops/check?fresh=1"))).status).toBe(503);
+    expect(h.runOpsCheck).not.toHaveBeenCalled();
   });
 
   it("POST and GET ?fresh=1 run a new check and are admin-guarded when a token is configured", async () => {

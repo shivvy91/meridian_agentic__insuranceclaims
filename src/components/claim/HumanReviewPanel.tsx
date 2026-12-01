@@ -124,7 +124,7 @@ export function HumanReviewPanel(props: HumanReviewPanelProps) {
       <p className="small muted" id={fieldId("intro")}>
         {status === "info_requested"
           ? "Information was requested from the claimant. Record a final decision once it arrives, or request more."
-          : "The assayer routed this claim to a person. Your decision is compared with the agent recommendation in the Calibration Log."}{" "}
+          : "The Assayer routed this claim to a person. Your decision is compared with the agent recommendation in the Calibration Log."}{" "}
         Agent recommendation: <strong>{recommendation ?? "none"}</strong>
         {recommendedPayoutCents !== undefined && (
           <>

@@ -45,6 +45,20 @@ export function extractMessage(data: unknown, fallback: string): string {
   return base.includes(detail) ? base : `${base} (${detail})`;
 }
 
+/**
+ * The admin guard's refusals (requireAdmin), in words for the person at the button; the API's JSON stays as it is for
+ * API clients. Its 503 says no admin token is configured (a production deployment, or a live integration), so every
+ * action is switched off. Its 401 is recognized by the WWW-Authenticate header only the guard sends, so the sign-in
+ * form's own 401 ("That admin token is not valid.") keeps its message.
+ */
+function adminRefusalMessage(res: Response, data: unknown): string | undefined {
+  if (res.status === 503 && isRecord(data) && data.code === "admin_token_not_configured") {
+    return "Switched off: this deployment is read-only (no admin token is configured), so actions that change data are refused. To try this one, run Meridian locally (README quick start).";
+  }
+  if (res.status === 401 && res.headers.has("www-authenticate")) return "Actions that change data need an admin session (owner: sign in on Integrations & Ops).";
+  return undefined;
+}
+
 export async function callApi<T = unknown>(endpoint: string, init: { method?: "GET" | "POST" | "DELETE"; body?: unknown } = {}): Promise<ApiResult<T>> {
   const method = init.method ?? "POST";
   let res: Response;
@@ -69,5 +83,5 @@ export async function callApi<T = unknown>(endpoint: string, init: { method?: "G
     data = undefined;
   }
   const fallback = res.ok ? "Done." : res.status === 401 ? "Admin token required for this action." : `Request failed (HTTP ${res.status}).`;
-  return { ok: res.ok, status: res.status, data: data as T | undefined, message: extractMessage(data, fallback) };
+  return { ok: res.ok, status: res.status, data: data as T | undefined, message: adminRefusalMessage(res, data) ?? extractMessage(data, fallback) };
 }

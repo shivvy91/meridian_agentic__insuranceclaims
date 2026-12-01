@@ -27,6 +27,8 @@ vi.mock("next/headers", () => ({
 
 import { ShowcaseNotice, ShowcaseNoticeView, quickStartUrl, showcaseNoticeVisible } from "@/components/ShowcaseNotice";
 import { issueAdminSession } from "@/app/api/_lib/http";
+import { insightsAsOf } from "@/insights/format";
+import { formatDate } from "@/lib/format";
 
 type AsyncPage = (props: { searchParams: Promise<Record<string, string>>; params: Promise<Record<string, string>> }) => Promise<ReactElement> | ReactElement;
 
@@ -55,18 +57,35 @@ describe("read-only notice", () => {
 
   it("links the README quick start of the repository Vercel built, and says how the owner signs in", () => {
     expect(quickStartUrl({ VERCEL_GIT_PROVIDER: "github", VERCEL_GIT_REPO_OWNER: "acme", VERCEL_GIT_REPO_SLUG: "meridian" })).toBe("https://github.com/acme/meridian#quick-start--fully-offline-no-keys");
-    expect(quickStartUrl({ VERCEL_GIT_PROVIDER: "github", VERCEL_GIT_REPO_OWNER: "a/b", VERCEL_GIT_REPO_SLUG: "x" })).toMatch(/^https:\/\/github\.com\/shivvy91\//);
+    expect(quickStartUrl({ VERCEL_GIT_PROVIDER: "github", VERCEL_GIT_REPO_OWNER: "a/b", VERCEL_GIT_REPO_SLUG: "x" })).toBe(
+      "https://github.com/shivvy91/meridian_agentic__insuranceclaims#quick-start--fully-offline-no-keys",
+    );
     const html = renderToStaticMarkup(ShowcaseNoticeView({ quickStart: "https://example.test/#qs", adminConfigured: true }));
     expect(html).toContain("Read-only public demo.");
     expect(html).toContain("synthetic");
     expect(html).toContain('href="https://example.test/#qs"');
     expect(html).toContain('href="/integrations"');
+    expect(html).toContain("need an admin session");
     expect(html).toContain("callout callout-info");
-    expect(renderToStaticMarkup(ShowcaseNoticeView({ quickStart: "#", adminConfigured: false }))).not.toContain('href="/integrations"');
+    // No cohort clock to name: the notice keeps the general sentence.
+    expect(html).toContain("on a simulated clock that runs ahead of today.");
+    // No admin token configured: nobody can hold a session, so actions are simply switched off.
+    const noToken = renderToStaticMarkup(ShowcaseNoticeView({ quickStart: "#", adminConfigured: false }));
+    expect(noToken).not.toContain('href="/integrations"');
+    expect(noToken).toContain("Actions that change data are switched off here");
+  });
+
+  it("names the simulated clock's today when one is given, so absolute dates and relative ages reconcile", () => {
+    const html = renderToStaticMarkup(ShowcaseNoticeView({ quickStart: "#", adminConfigured: false, simulatedToday: "2027-01-20T12:00:00.000Z" }));
+    expect(html).toContain('whose “today” is <time dateTime="2027-01-20T12:00:00.000Z">Jan 20, 2027</time>; ages and countdowns on these claims count from that day.');
+    expect(html).not.toContain("runs ahead of today");
   });
 
   it("the layout component reads the admin cookie on production and renders nothing elsewhere", async () => {
-    const saved = { env: process.env.VERCEL_ENV, token: process.env.MERIDIAN_ADMIN_TOKEN };
+    // The notice reads the cohort through getMeridian(); drop the service it creates over this file's empty store so
+    // the hydrated-store tests below build their own.
+    const g = globalThis as { __meridianService?: unknown };
+    const saved = { env: process.env.VERCEL_ENV, token: process.env.MERIDIAN_ADMIN_TOKEN, service: g.__meridianService };
     try {
       delete process.env.VERCEL_ENV;
       process.env.MERIDIAN_ADMIN_TOKEN = TOKEN;
@@ -75,12 +94,16 @@ describe("read-only notice", () => {
       process.env.VERCEL_ENV = "production";
       cookieJar.value = undefined;
       const anonymous = await ShowcaseNotice();
-      expect(anonymous && renderToStaticMarkup(anonymous)).toContain("Read-only public demo.");
+      const html = anonymous && renderToStaticMarkup(anonymous);
+      expect(html).toContain("Read-only public demo.");
+      // An empty store has no cohort: the general sentence stays.
+      expect(html).toContain("on a simulated clock that runs ahead of today.");
 
       cookieJar.value = issueAdminSession(TOKEN, 3600);
       expect(await ShowcaseNotice()).toBeNull();
     } finally {
       cookieJar.value = undefined;
+      g.__meridianService = saved.service;
       if (saved.env === undefined) delete process.env.VERCEL_ENV;
       else process.env.VERCEL_ENV = saved.env;
       if (saved.token === undefined) delete process.env.MERIDIAN_ADMIN_TOKEN;
@@ -106,6 +129,29 @@ describe("pages over a hydrated showcase store", () => {
 
   afterAll(() => {
     process.env.MERIDIAN_SHOWCASE = "off";
+  });
+
+  it("the read-only notice names the simulated clock's today: the cohort's end", async () => {
+    const { getMeridian } = await import("@/core/runtime");
+    const cohort = await getMeridian().cohortStatus();
+    expect(cohort.loaded).toBe(true);
+    const today = insightsAsOf(new Date(), cohort);
+    expect(today.getTime()).toBeGreaterThan(Date.now()); // the cohort runs ahead of the wall clock
+    const saved = { env: process.env.VERCEL_ENV, token: process.env.MERIDIAN_ADMIN_TOKEN };
+    try {
+      process.env.VERCEL_ENV = "production";
+      delete process.env.MERIDIAN_ADMIN_TOKEN;
+      const notice = await ShowcaseNotice();
+      const html = notice ? renderToStaticMarkup(notice) : "";
+      expect(html).toContain(`whose “today” is <time dateTime="${today.toISOString()}">${formatDate(today.toISOString())}</time>`);
+      expect(html).not.toContain("runs ahead of today");
+      expect(html).toContain("Actions that change data are switched off here");
+    } finally {
+      if (saved.env === undefined) delete process.env.VERCEL_ENV;
+      else process.env.VERCEL_ENV = saved.env;
+      if (saved.token === undefined) delete process.env.MERIDIAN_ADMIN_TOKEN;
+      else process.env.MERIDIAN_ADMIN_TOKEN = saved.token;
+    }
   });
 
   it("Command Center is populated, verified, and reads synthetic dates on the simulated clock", async () => {
@@ -155,7 +201,14 @@ describe("pages over a hydrated showcase store", () => {
     expect(await render(pages.sourcebook)).toContain(snapshot.filedAmendmentId);
     expect(await render(pages.proving)).toContain(snapshot.provingRunId);
     expect(await render(() => import("@/app/charter/page"))).toContain(snapshot.filedAmendmentId);
-    expect(await render(() => import("@/app/audit/page"))).toContain("Intact");
+    const audit = await render(() => import("@/app/audit/page"));
+    expect(audit).toContain("Intact");
+    // Hundreds of events at 12:00:00 on the same day are the cohort's clock, not a hand-made ledger: the page says so.
+    const { getMeridian } = await import("@/core/runtime");
+    const cohort = await getMeridian().cohortStatus();
+    expect(audit).toContain(
+      `Cohort events carry the simulated clock, one tick per day at 12:00 UTC (${formatDate(cohort.dayZero)} to ${formatDate(cohort.endsAt)}), so many share a timestamp; their order is the ledger sequence.`,
+    );
     expect(await render(() => import("@/app/ai-ops/page"))).toBeTruthy();
   });
 

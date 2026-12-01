@@ -178,6 +178,8 @@ export default async function IntegrationsPage() {
   const anthropic = statuses.find((s) => s.id === "anthropic");
   const adminRequired = config.security.adminToken !== undefined;
   const liveCount = statuses.filter((s) => s.mode === "live" || s.mode === "llm").length;
+  // The mock Vercel adapter lists only deployments requested from this console, never the site's real ones.
+  const deployMock = statuses.find((s) => s.id === "vercel")?.mode !== "live";
 
   return (
     <div className="stack">
@@ -232,7 +234,10 @@ export default async function IntegrationsPage() {
           {report ? (
             <OpsReportView report={report} now={now} />
           ) : (
-            <EmptyState title="No ops check on record">Run a check to see platform health. A recent passing check is required before a production deploy.</EmptyState>
+            <EmptyState title="No ops check on record">
+              None has run on this server instance yet. Running one is an admin action (Run ops check); a recent check with no failures is required before a
+              production deploy.
+            </EmptyState>
           )}
         </Card>
 
@@ -248,7 +253,7 @@ export default async function IntegrationsPage() {
 
       <Card
         title="Deployments"
-        subtitle={`Vercel project ${config.vercel.projectName ?? "(unnamed)"} · ref ${config.vercel.gitRef}`}
+        subtitle={`${deployMock ? "Simulated by the mock Vercel adapter · " : ""}Vercel project ${config.vercel.projectName ?? "(unnamed)"} · ref ${config.vercel.gitRef}`}
         className="card-flush"
         actions={
           <ActionButton
@@ -264,7 +269,14 @@ export default async function IntegrationsPage() {
           <DeploymentsTable deployments={deployments} now={now} />
         ) : (
           <div className="card-body">
-            <EmptyState title="No deployments yet">Trigger a preview deployment. Production deploys are gated on a recent ops check with no failures.</EmptyState>
+            {deployMock ? (
+              <EmptyState title="No simulated deployments on this instance">
+                The mock Vercel adapter lists only the deployments requested from this console (Deploy preview is an admin action), and none has been. Real
+                deployments of this site are not shown here. Production deploys are gated on a recent ops check with no failures.
+              </EmptyState>
+            ) : (
+              <EmptyState title="No deployments yet">Trigger a preview deployment. Production deploys are gated on a recent ops check with no failures.</EmptyState>
+            )}
           </div>
         )}
       </Card>

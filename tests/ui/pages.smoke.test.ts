@@ -28,6 +28,8 @@ const pages = {
   claims: () => import("@/app/claims/page"),
   newClaim: () => import("@/app/claims/new/page"),
   integrations: () => import("@/app/integrations/page"),
+  review: () => import("@/app/review/page"),
+  audit: () => import("@/app/audit/page"),
   regulatory: () => import("@/app/regulatory/page"),
   notFound: () => import("@/app/not-found"),
   charter: () => import("@/app/charter/page"),
@@ -59,6 +61,18 @@ describe("pages (empty store)", () => {
       expect(html, key).toContain('href="/insights/sourcebook"');
       expect(html, key).not.toContain("not implemented");
     }
+  });
+
+  it("Integrations & Ops empty states say what is true here, and label the mock deployment list as simulated", async () => {
+    const html = await render(pages.integrations);
+    expect(html).toContain("No ops check on record");
+    expect(html).toContain("None has run on this server instance yet.");
+    expect(html).not.toContain("Run a check to see platform health.");
+    // The deployments card names a Vercel project, but the mock adapter's list is not that project's history.
+    expect(html).toContain("Simulated by the mock Vercel adapter · Vercel project");
+    expect(html).toContain("No simulated deployments on this instance");
+    expect(html).toContain("Real deployments of this site are not shown here.");
+    expect(html).not.toContain("No deployments yet");
   });
 
   it("the insights hub offers to load the Proving Cohort when there is nothing to show", async () => {
@@ -120,6 +134,18 @@ describe("pages (seeded demo)", () => {
       expect(html).toContain(label);
     }
     expect(html).toContain("MERIDIAN_LIVE_INTEGRATIONS=stripe");
+  });
+
+  it("Review Queue and Audit Ledger use the nav's names and the Assayer's", async () => {
+    const review = await render(pages.review);
+    expect(review).toContain('<h1 class="page-title">Review Queue</h1>');
+    expect(review).toContain("Claims the Assayer routed to a person");
+    expect(review).toContain("routed by the Assayer");
+    expect(review).not.toMatch(/\bthe assayer\b/);
+    const audit = await render(pages.audit);
+    expect(audit).toContain('<h1 class="page-title">Audit Ledger</h1>');
+    // The demo book runs on the wall clock: no cohort clock to explain.
+    expect(audit).not.toContain("Cohort events carry the simulated clock");
   });
 
   it("Regulatory renders controls, profiles with verification flags, and the disclaimer", async () => {

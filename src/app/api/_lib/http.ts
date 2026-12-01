@@ -174,7 +174,10 @@ export function requireAdmin(req: Request, adminToken: string | undefined = load
   if (bearerOk || sessionOk) return null;
   return errorResponse(
     401,
-    { error: "Admin token required: send Authorization: Bearer <MERIDIAN_ADMIN_TOKEN>, or sign in via the admin token form.", code: "unauthorized" },
+    {
+      error: "This action needs an admin session: in a browser, sign in on Integrations & Ops; API clients send Authorization: Bearer <MERIDIAN_ADMIN_TOKEN>.",
+      code: "unauthorized",
+    },
     { "WWW-Authenticate": 'Bearer realm="meridian"' },
   );
 }

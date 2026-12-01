@@ -23,7 +23,7 @@ export function ReviewHistory({ claim }: { claim: ClaimRecord }) {
   const review = claim.review;
   const decision = claim.decision;
   if (!review && !decision) {
-    return <EmptyState title="No review activity yet">The review gate runs after the assayer grades the claim.</EmptyState>;
+    return <EmptyState title="No review activity yet">The review gate runs after the Assayer grades the claim.</EmptyState>;
   }
 
   return (

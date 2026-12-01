@@ -5,12 +5,17 @@ import { Sidebar } from "@/components/Sidebar";
 import { loadConfig } from "@/core/config";
 import "./globals.css";
 
+const TITLE = "Meridian — Agentic claims orchestration";
+const DESCRIPTION =
+  "Meridian is a proof-of-concept agentic claims adjudication platform: AI and integration agents execute a governed Process Charter, the Assayer grades every run, people decide at the review gate, and every action lands in a hash-chained audit ledger.";
+
 export const metadata: Metadata = {
-  title: { default: "Meridian — Agentic claims orchestration", template: "%s · Meridian" },
-  description:
-    "Meridian is a proof-of-concept agentic claims adjudication platform: AI and integration agents execute a governed Process Charter, a assayer grades every run, humans decide at the review gate, and every action lands in a hash-chained audit ledger.",
+  title: { default: TITLE, template: "%s · Meridian" },
+  description: DESCRIPTION,
   applicationName: "Meridian",
   robots: { index: false, follow: false },
+  // Link unfurlers (chat, email, social posts) ignore noindex and read these.
+  openGraph: { type: "website", siteName: "Meridian", title: TITLE, description: DESCRIPTION },
 };
 
 export const viewport: Viewport = {

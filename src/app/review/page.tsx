@@ -12,7 +12,7 @@ import { formatCountdown, formatDateTime, formatRelative, titleCase } from "@/li
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = { title: "Review queue" };
+export const metadata: Metadata = { title: "Review Queue" };
 
 const CLOCK_SHORT: Record<SlaClockKey, string> = {
   ack_15d: "Acknowledgment · §6A",
@@ -22,7 +22,7 @@ const CLOCK_SHORT: Record<SlaClockKey, string> = {
 
 const MAX_REASONS = 3;
 
-/** Why a person must decide: the gate's reasons, else the assayer's routing reasons. */
+/** Why a person must decide: the gate's reasons, else the Assayer's routing reasons. */
 function routingReasons(claim: ClaimRecord): string[] {
   const fromGate = claim.review?.reasons ?? [];
   return fromGate.length > 0 ? fromGate : (latestPreDecisionGrade(claim)?.routing.reasons ?? []);
@@ -116,8 +116,8 @@ export default async function ReviewQueuePage() {
       <ClaimStyles />
       <PageHeader
         eyebrow="Human-in-the-loop"
-        title="Review queue"
-        subtitle="Claims the assayer routed to a person, most urgent MDL-902 deadline first."
+        title="Review Queue"
+        subtitle="Claims the Assayer routed to a person, most urgent MDL-902 deadline first."
       />
 
       <div className="kpi-grid" role="list" aria-label="Queue summary">
@@ -125,7 +125,7 @@ export default async function ReviewQueuePage() {
           <KpiTile label="In queue" value={queue.length} tone="accent" />
         </div>
         <div role="listitem">
-          <KpiTile label="Awaiting decision" value={awaiting} hint="routed by the assayer" tone="warning" />
+          <KpiTile label="Awaiting decision" value={awaiting} hint="routed by the Assayer" tone="warning" />
         </div>
         <div role="listitem">
           <KpiTile label="Information requested" value={infoRequested} hint="waiting on the claimant" tone="info" />

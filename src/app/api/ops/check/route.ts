@@ -1,11 +1,13 @@
 /**
  * Ops health check.
- *   GET            → the latest stored report (runs a first one if none exists yet)
+ *   GET            → the latest stored report. With none stored it runs a first one, except on a production deployment,
+ *                    where it answers { report: null, fresh: false }: an anonymous read never writes there (a check
+ *                    stores a report and appends an `ops.check` ledger event).
  *   GET ?fresh=1   → runs a new check (admin-guarded, like POST)
  *   POST           → runs a new check (admin-guarded) — a fresh passing check gates production deploys
  */
 import { latestOpsReport } from "@/agents/ops";
-import { json, requireAdmin } from "@/app/api/_lib/http";
+import { isProductionDeployment, json, requireAdmin } from "@/app/api/_lib/http";
 import { loadConfig } from "@/core/config";
 import { getDatabase } from "@/core/db";
 import { getMeridian } from "@/core/runtime";
@@ -34,6 +36,7 @@ export async function GET(req: Request): Promise<Response> {
     // getMeridian() serves the store at loadConfig().dataDir; getDatabase caches per dir, so this is the same db.
     const stored = await latestOpsReport(getDatabase(loadConfig().dataDir));
     if (stored) return json({ report: stored, fresh: false });
+    if (isProductionDeployment()) return json({ report: null, fresh: false });
     return await runFresh(200);
   } catch (err) {
     return opsErrorResponse(err);
