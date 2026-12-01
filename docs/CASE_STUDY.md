@@ -158,8 +158,11 @@ exits non-zero if any claim misses its expected path or the ledger fails verific
   that as an unfair-claims-practice pattern, and the flow was fixed.) The Proving Cohort now follows the same rule: a
   referral the scripted reviewer does not clear is asked for information and left waiting, never denied inside the
   cohort. The compliance agent also flags any denial resting on Duties After Loss that came with no prior written
-  request, or 60 days or fewer after the first one, as `DENIAL_BEFORE_DUTY_LAPSED` (warning); this day-61 denial raises
-  none.
+  request, or 60 days or fewer after the first request that named the sworn proof of loss, as
+  `DENIAL_BEFORE_DUTY_LAPSED` (warning). A denial under a duty with no fixed period is always flagged for a reviewer to
+  confirm, with a note on whether a 30-day reasonable time (a Meridian control setting, not policy text) had run since
+  the first request, and so is any duties denial of a third-party claimant, whom the insured's duties do not bind. This
+  day-61 denial raises none.
 
 ### 4. Hail on a lapsed auto policy (Kentucky): the agents and the human agree
 
@@ -368,21 +371,23 @@ several times, and each time it resumed from the plan, the notes and the build r
 *From `npm run cohort` (seed 7, two waves) on 2026-12-01. The first run, during integration on 2026-11-30, and the
 re-run after the correctness fixes denied the 18 referrals the script did not clear under Duties After Loss
 (29 denials, 4 claims waiting). The cohort now asks for information and leaves them waiting (see the jewelry theft
-above), which changed the review, gate, Trace Register, path, dwell, driver and ledger figures below.*
+above), which changed the review, gate, Trace Register, path, dwell, driver and ledger figures below. A later code
+review stopped the script clearing a third-party claimant's referral: CLM-2026-000018 had been approved and paid $2,900
+under the insured's Collision coverage, and now waits for a liability request it got after its decision due date.*
 
 | Measure | Result |
 |---|---|
-| Seeding | 70 claims, 49 scripted reviews (29 decisions, 20 information requests), 41 daily SLA sweeps, 3 payout reversals, 49.4 s |
-| Gate outcomes | 19 straight-through, 13 approved by a reviewer, 5 adjusted, 11 denied, 22 still waiting (4 never reviewed; 18 referrals waiting for information requested under Duties After Loss); 20 had an information request first |
-| Trace Register | 1,300 events; all 70 cases ledger-backed |
-| Worked Paths | 7 variants; the largest is the 18 open information-request waits. Most common path among closed claims: 16 of 48 (tied with one other). One step order the charter does not declare, `compliance_close → payment` (3 traversals): the three planted payout reversals |
-| Dwell | Automated processing time not measured (simulated clock). Review-gate dwell median 3.0 days, 90th percentile 22.0 days, over 29 decided waits |
-| Deviation Drivers | Reviewer overrides (5 of 29) lean towards recommended payouts over $5,000 (5 of 6 against 0 of 23): the planted betterment adjustments, recovered |
+| Seeding | 70 claims, 49 scripted reviews (28 decisions, 21 information requests), 41 daily SLA sweeps, 3 payout reversals, 49.7 s |
+| Gate outcomes | 19 straight-through, 12 approved by a reviewer, 5 adjusted, 11 denied, 23 still waiting (4 never reviewed; 19 referrals waiting for the information requested: 17 insureds asked under their policy's duties condition, 2 third-party claimants asked for what a liability claim needs); 21 had an information request first |
+| Trace Register | 1,292 events; all 70 cases ledger-backed |
+| Worked Paths | 7 variants; the largest is the 19 open information-request waits. Most common path among closed claims: 16 of 47. One step order the charter does not declare, `compliance_close → payment` (3 traversals): the three planted payout reversals |
+| Dwell | Automated processing time not measured (simulated clock). Review-gate dwell median 2.0 days, 90th percentile 21.0 days, over 28 decided waits |
+| Deviation Drivers | Reviewer overrides (5 of 28) lean towards recommended payouts over $5,000 (5 of 6 against 0 of 22): the planted betterment adjustments, recovered |
 | Proving Run | What-if, straight-through limit $2,500 → $1,250: 10 of 16 straight-through claims would have gone to a person; 70 of 70 replayed, 0 baseline mismatches. The betterment `add_control` amendment: not measurable by replay |
 | Version Cohorts | v1.0.0 against v1.1.0, 35 graded claims each: straight-through 11 of 35 (31%) against 8 of 35 (23%). Proving run PRV-001 had predicted 3 of 11 would go to a person. Wave B repeats wave A's inputs, so this agreement is expected by construction |
 | Charter Dossier | v1.2.0 stamped final: 15 checks, none failing, 3 warnings; 16 controls, 9 replayed, 7 declared-only |
 | Sourcebook | 2 synthetic documents; the rule-based extractor kept 21 findings (19 new, 2 already covered by existing controls) and rejected 1 (invalid step). One was filed as `AMD-SRC.INTAKE-001` and left proposed |
-| Ledger | 3,285 events, hash chain intact (the showcase snapshot built by `npm run vercel-build` holds 3,280) |
+| Ledger | 3,263 events, hash chain intact (the showcase snapshot built by `npm run vercel-build` holds 3,258) |
 
 These numbers show that the measurements work end to end on 70 claims and that the views recover what was planted.
 They say nothing about real claims. The reviewer behaviour is authored, and every planted effect is listed in the
@@ -417,7 +422,7 @@ own reader rejected (errors are now capped at 40 listed plus a count). The event
 as text (it now uses semver order). A seeding failure after the store was wiped left synthetic claims with no cohort
 label (a provisional marker is now written right after the wipe). The review also recomputed figures that looked
 inconsistent at first sight and found them correct, for example payment showing 40 runs but 69 waits in that run
-(51 waits now), because a skipped payment still records a start. The security review's hardening tests are in
+(39 runs and 50 waits now), because a skipped payment still records a start. The security review's hardening tests are in
 `tests/insights/review-security.*.test.ts` and `tests/redteam/insights-sourcebook-hardening.test.ts`.
 
 ### What was deliberately left out, and why

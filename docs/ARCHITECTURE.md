@@ -82,7 +82,9 @@ score ≥ 85, fraud score ≤ 0.25, no critical deviation, and no missing FNOL i
 ## 4. Human-in-the-loop and the Calibration Log
 
 Reviewers can **approve**, **adjust** (change the amount), **deny** (a specific policy provision is mandatory — §7A), or
-**request information** (sends an itemised request; the claim stays open). Every final decision is compared with the agent
+**request information** (sends an itemised request; the claim stays open). On a third-party claim the gate refuses approve and
+adjust (`THIRD_PARTY_PAYMENT_REFUSAL`): only the insured's first-party coverage is modelled, and it does not pay a third party
+([ADR 0006](adr/0006-human-in-the-loop-gate.md)). Every final decision is compared with the agent
 recommendation. Disagreements (direction change or > 5% payout delta) become **Charter amendments**, merged by reason code across
 claims, which a governance lead can accept (the charter version bumps and the change is logged) or reject.
 

@@ -10,12 +10,12 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)
 ![Claude API](https://img.shields.io/badge/Claude_API-structured_outputs-d97757)
-![Tests](https://img.shields.io/badge/tests-2%2C467_passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-2%2C541_passing-2ea44f)
 ![Evals](https://img.shields.io/badge/evals-55_labeled_cases%2C_CI--gated-2ea44f)
 ![Red team](https://img.shields.io/badge/red--team-264_attacks_%26_abuse_tests-8250df)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-<img src="docs/media/walkthrough.gif" width="880" alt="Walkthrough: load demo claims, review queue, Process Charter overlay, human adjusts a payout, Stripe payout, Assayer Calibration Log, verified audit ledger" />
+<img src="docs/media/walkthrough.gif" width="880" alt="Walkthrough: load demo claims, review queue, Process Charter overlay, human adjusts a payout, Stripe payout and letters, the Process Charter, verified audit ledger" />
 
 <sub>Proof of concept · synthetic data · not legal advice. Independent project, not affiliated with or endorsed by UiPath, Salesforce, Stripe, Vercel, the NAIC or Anthropic. Concepts, names, code and design are original.</sub>
 
@@ -104,7 +104,7 @@ which Meridian does on every claim. What this mirrors and what it does not, with
 | **Process-mining analytics over agent traces** | An event log built from the hash-chained ledger (XES and JSON), path variants, waiting time, rework and driver analysis over the agents' runs, as derived read models that never write a claim; counts instead of percentages under 30 claims, synthetic data labelled on every page — [docs/insights](docs/insights/README.md), [`src/insights/event-log.ts`](src/insights/event-log.ts) |
 | **Grounded extraction with code-side verification** | The Sourcebook drafts findings from a pasted document; code rejects any quotation not in the document and any number not in the quotation, takes a regulatory reference only from the registry (never from the model), and a finding can only become a declared control that a person files and another decision accepts — [docs/insights/sourcebook.md](docs/insights/sourcebook.md), [`tests/redteam/sourcebook-injection.test.ts`](tests/redteam/sourcebook-injection.test.ts) |
 | **What-if replay before a governance change** | A Proving Run replays past routing under a proposed threshold, with a reproduction check, and acceptance cites it in the ledger; thresholds only tighten, and a stale amendment is refused at acceptance (409) — [docs/insights/proving-run.md](docs/insights/proving-run.md), [`src/insights/proving-run.ts`](src/insights/proving-run.ts) |
-| **Engineering rigor** | Strict TypeScript, 2,467 tests in 104 files, idempotent steps, hash-chained ledger with truncation detection, signed admin sessions, CSRF defense, fail-closed production defaults, 16 ADRs |
+| **Engineering rigor** | Strict TypeScript, 2,541 tests in 107 files, idempotent steps, hash-chained ledger with truncation detection, signed admin sessions, CSRF defense, fail-closed production defaults, 16 ADRs |
 
 ## Screenshots
 
@@ -125,7 +125,7 @@ npm install
 npm run demo       # all 5 scenarios end to end, time-travelling the SLA clock, then the insights sections; verifies the ledger
 npm run cohort     # Process Insights: resets the local store and seeds ~70 synthetic claims (about a minute)
 npm run dev        # http://localhost:3000 → "Load demo claims"; Process Insights at /insights
-npm test           # 2,467 unit, integration, e2e, insights and red-team tests
+npm test           # 2,541 unit, integration, e2e, insights and red-team tests
 npm run eval       # score the agents on the 55-case golden dataset
 ```
 
@@ -244,8 +244,9 @@ docs/              architecture, ADRs, agent cards, evals, safety, governance, c
 JSON document store (ephemeral on Vercel — production would use Postgres plus WORM anchoring for the ledger head) ·
 no SSO/RBAC beyond an admin token · Salesforce field names validated at runtime, not against a real org · live
 adapters tested only against fake HTTP · Stripe recipient onboarding out of scope · state regulatory profiles beyond
-the model text need legal review · the deterministic engines miss phrasing the eval documents · the Proving Cohort is
-synthetic with scripted reviewers · BPMN and XES exports are structurally tested, not schema-validated.
+the model text need legal review · only first-party coverage is modelled, so a third-party claim can be denied or asked
+for information but not approved or paid · the deterministic engines miss phrasing the eval documents · the Proving
+Cohort is synthetic with scripted reviewers · BPMN and XES exports are structurally tested, not schema-validated.
 
 ## License
 

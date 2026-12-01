@@ -38,7 +38,7 @@ Keep the platform honest about its own health, and make production deploys depen
 | Data directory writable | The probe write fails | `/tmp` on Vercel (ephemeral, per instance) or `:memory:` |
 | Stripe Global Payouts / Salesforce FSC / Email (Resend) / Vercel deploy API | A live adapter is configured so that it will fail (for example live Stripe without `STRIPE_API_VERSION`, `STRIPE_FINANCIAL_ACCOUNT_ID` or default recipient ids; a non-https Salesforce URL) | Opted in but still mock, or a recommended setting is missing |
 | LLM mode | — | `MERIDIAN_LLM_MODE=llm` without `ANTHROPIC_API_KEY` |
-| MDL-902 SLA backlog | — | Open clocks past due (a §7A decision clock extended by a timely §7B notice is not past due; the 45-day status letters govern it) |
+| MDL-902 SLA backlog | — | Open clocks past due (`runningClocks`: a §7A decision clock extended by a timely §7B notice is not past due while the extension holds, since the 45-day status letters govern it; once a status letter is missed the extension has lapsed, the clock counts from its 21-day date again, and the item says so) |
 | Stuck claims | — | Claims `in_progress` with no update for ≥ 15 min, or `failed` |
 | Vercel environment & `CRON_SECRET` | Production on Vercel with no `CRON_SECRET` (the cron endpoint would reject every call) | A non-production Vercel deployment with no `CRON_SECRET` |
 | Admin API token | No `MERIDIAN_ADMIN_TOKEN` on a production deployment or with any live integration (mutating routes fail closed with 503) | No token on a Vercel deployment |

@@ -25,7 +25,9 @@ misconfiguration, or an over-confident model.
 - coverage is not confirmed in force at the date of loss;
 - the recommended payout is above `autoApproveLimitCents` (default 500,000, i.e. $5,000);
 - the fraud score is above `maxFraudScore` (default 0.25);
-- intake listed missing information.
+- intake listed missing information;
+- the payee is unverified: the claimant is a third party, the named-insured document check failed, no policyholder email is on
+  file to check the claimant's email against, or the claimant's email differs from it.
 
 A blocker turns into a `Review gate override: …` reason. With no blockers, the gate auto-decides:
 
@@ -44,6 +46,11 @@ Otherwise the step returns `waiting` with the specific reasons, and the claim be
 - requires `approvedPayoutCents` for `adjust`, and at least one item for `request_info`;
 - rejects an amount above what the matched coverage allows (`assertWithinCoverage`), and any decision on a claim that is not
   `awaiting_human` or `info_requested` (`ConflictError`, HTTP 409);
+- refuses `approve` and `adjust` on a third-party claim (`THIRD_PARTY_PAYMENT_REFUSAL`, a `ValidationError` on `decision`): a
+  third-party claim is decided under the insured's liability coverage once liability is established, which this proof of concept
+  does not model, so the reviewer denies citing the basis relied on, or requests information. Nothing is recorded, no letter goes
+  out and no money moves on a refusal. The review form disables Approve and Adjust with the same message before submit
+  ([`review-form.ts`](../../src/components/claim/review-form.ts); a test pins the two messages equal);
 - runs under the per-claim lock, so only one of two concurrent final decisions wins.
 
 Then:

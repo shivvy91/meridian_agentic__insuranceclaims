@@ -38,8 +38,12 @@ neither a law firm nor a compliance product, so it must not present an approxima
    decide within 21 days of proofs of loss, it must tell the claimant within that period that more time is needed, and why.
    - A §7B notice with reasons, sent inside the 21-day window, stamps `extendedAt` on the `decision_21d` clock (`isExtended`).
    - An extended clock is not breached by its due day, and it is met when the written decision goes out.
-   - The 45-day status-letter cycle then carries the timeliness obligation. The compliance evaluation judges whether the extension
-     held (`DECISION_EXTENDED` and the status-letter findings).
+   - The 45-day status-letter cycle then carries the timeliness obligation. Whether the extension held is judged by
+     `extensionLapse` in [`src/core/regulatory.ts`](../../src/core/regulatory.ts): a status letter missed or sent late voids it,
+     and the 21-day date binds again (`DECISION_OVERDUE` / `DECISION_LATE`). The stored clock does not record a lapse
+     (`satisfyClock` marks an extended clock met), so the compliance evaluation, the Assayer's grading and every display of the
+     clock (the claim clock list and, through `runningClocks`, the review queue, the next deadline on the home page and
+     `/claims`, and the ops SLA check) call the same helpers.
    - With no such notice by the due day, the clock is breached.
 4. **Every profile carries an explicit verification status.**
 
@@ -100,7 +104,7 @@ neither a law firm nor a compliance product, so it must not present an approxima
 
 ## Code references
 
-- [`src/core/regulatory.ts`](../../src/core/regulatory.ts): `RegulatoryProfile`, `MDL_902`, `NAIC_MODEL_PROFILE`, `REGULATORY_PROFILES`, `profileForState`, `addRegulatoryDays`, `regulatoryDueAt`, `makeClock`, `isExtended`, `daysRemaining`, `initComplianceState`, `rebaseJurisdiction`, `markProofOfLoss`, `rearmStatusClock`, `refreshClockStatuses`, `satisfyClock`, `closeClock`
+- [`src/core/regulatory.ts`](../../src/core/regulatory.ts): `RegulatoryProfile`, `MDL_902`, `NAIC_MODEL_PROFILE`, `REGULATORY_PROFILES`, `profileForState`, `addRegulatoryDays`, `regulatoryDueAt`, `makeClock`, `isExtended`, `missedStatusCycles`, `extensionLapse`, `extensionHolds`, `runningClocks`, `daysRemaining`, `initComplianceState`, `rebaseJurisdiction`, `markProofOfLoss`, `rearmStatusClock`, `refreshClockStatuses`, `satisfyClock`, `closeClock`
 - [`src/agents/compliance/evaluate.ts`](../../src/agents/compliance/evaluate.ts): jurisdiction and profile findings
 - [`src/app/regulatory/page.tsx`](../../src/app/regulatory/page.tsx)
 - Tests: [`tests/agents/compliance.test.ts`](../../tests/agents/compliance.test.ts), [`tests/e2e/scenarios.test.ts`](../../tests/e2e/scenarios.test.ts) (the §7B time-travel sweep)

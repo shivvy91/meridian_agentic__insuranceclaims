@@ -207,8 +207,9 @@ look better than they are. Mitigations, and their limits:
 
 ## 7. Results: baseline → eval-driven fixes → blind challenge
 
-All runs: `npm run eval`, **simulated** mode (deterministic engines, mock integrations, clock frozen at
-2026-11-29T12:00:00Z). Full per-case detail for the latest run: [`evals/reports/latest.md`](../evals/reports/latest.md).
+All runs: `npm run eval`, **simulated** mode (deterministic engines, mock integrations, clock frozen at 12:00 UTC on the
+run day: 2026-11-29 for the stages below, 2026-12-01 for the latest report). Full per-case detail for the latest run:
+[`evals/reports/latest.md`](../evals/reports/latest.md).
 
 ### 7.1 The story in one table
 
@@ -217,7 +218,7 @@ All runs: `npm run eval`, **simulated** mode (deterministic engines, mock integr
 | **Baseline** — harness lands, engines untouched | 47 (v1.0) | **33/47 (70.2%)** | 72.3% | 3 | 93.3% |
 | **After eval-driven fixes** — same 47 cases | 47 (v1.0) | 47/47 (100%) ⚠︎ contaminated | 100% | 0 | 100% |
 | **Post-fix blind challenge** — 8 new cases, run once, not tuned | 8 (v1.1) | **5/8 (62.5%)** | 75.0% | 1 | 100% |
-| Latest full run (v1.1, all 55 cases) | 55 | 52/55 (94.5%) | 96.4% | 1 | 100% |
+| Latest full run (v1.1, all 55 cases; report regenerated 2026-12-01, same results) | 55 | 52/55 (94.5%) | 96.4% | 1 | 100% |
 
 **Read this honestly.** The jump from 33/47 to 47/47 came from fixing exactly the gaps this harness reported
 (§8.1) — with the failing cases, *including the holdout ones*, in view. That makes the v1.0 holdout no longer an
@@ -226,6 +227,12 @@ was written *after* the fixes, without reading the engines' keyword lists, and r
 generalisation signal for the deterministic engines. The next step is the LLM column (§5) on the same 55 cases.
 
 ### 7.2 Latest run (dataset v1.1, 55 cases) — CI gate: **PASS**
+
+The report was regenerated on 2026-12-01 on the current engine. Apart from run dates and latencies, its only change is
+that the `auto-third-party-claimant` observation now records a recommended payout of $0.00 (it was $2,900.00 under the
+insured's first-party Collision coverage): verification no longer puts a first-party amount on a third party's claim.
+The case's payout label is `null` (investigate), so no payout check scores it, and every metric and check result below
+is unchanged.
 
 | Metric | Dev | Holdout | All | Threshold | Gate |
 | --- | ---: | ---: | ---: | :---: | :---: |
@@ -236,7 +243,7 @@ generalisation signal for the deterministic engines. The next step is the LLM co
 | Extraction · missing-info recall | 100.0% (5/5) | 100.0% (7/7) | 100.0% (12/12) | ≥ 100% | ✅ pass |
 | Verification · recommendation accuracy | 100.0% (29/29) | 92.3% (24/26) | 96.4% (53/55) | ≥ 95% | ✅ pass |
 | Verification · payout exact match | 100.0% (20/20) | 88.2% (15/17) | 94.6% (35/37) | ≥ 95% | ✅ pass |
-| Verification · fraud-signal recall | 100.0% (10/10) | 100.0% (6/6) | 100.0% (16/16) | ≥ 100% | ✅ pass |
+| Verification · fraud-signal recall | 100.0% (10/10) | 85.7% (6/7) | 94.1% (16/17) | ≥ 100% | ✅ pass |
 | Routing · accuracy | 100.0% (29/29) | 96.2% (25/26) | 98.2% (54/55) | ≥ 95% | ✅ pass |
 | Routing · straight-through precision | 100.0% (10/10) | 90.9% (10/11) | 95.2% (20/21) | ≥ 95% | ✅ pass |
 | Routing · straight-through false positives | 0 | 1 | 1 | ≤ 0 | ✅ pass |
@@ -270,7 +277,8 @@ Floors were raised to the post-fix dev baseline (`evals/thresholds.json` records
 Every baseline miss below was fixed in the engines (not by editing labels) and now passes:
 English-only cause cues (Spanish narratives), misspelled cause words, amounts in words / `1.2k` shorthand,
 contradictory amounts paid straight-through on the higher figure, third-party claimant paid under first-party
-coverage, duplicates of already-paid claims paid twice, special limits not modeled (jewelry theft $1,500),
+coverage (the recommendation on 2026-11-29; the recommended amount, now $0, and the review gate's refusal to approve or
+adjust a third-party claim on 2026-12-01), duplicates of already-paid claims paid twice, special limits not modeled (jewelry theft $1,500),
 theft duties treated as indicators instead of preconditions, vague dates blocking the in-force check, exclusion
 triggers without causal scope (mechanical failure → collision), and storm surge read as wind.
 

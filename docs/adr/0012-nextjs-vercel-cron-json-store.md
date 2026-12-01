@@ -42,7 +42,8 @@ It also has to run on a laptop with `npm install && npm run demo`, with no datab
    - a same-origin (CSRF) check comes first;
    - the credential is `Authorization: Bearer <MERIDIAN_ADMIN_TOKEN>`, or a signed, expiring `meridian_admin` session cookie;
    - with no token configured, requests are allowed only locally with every integration mocked. A production deployment, or any
-     live integration, gets `503 admin_token_not_configured` ([API.md § Authentication](../API.md#authentication)).
+     live integration, gets `503 admin_token_not_configured`, whose body names the `reason` (`production` or `live_integrations`)
+     ([API.md § Authentication](../API.md#authentication)).
 5. **Production deploys are gated by the ops agent.** `triggerDeployment(…, "production", …)` refuses with 409 unless the latest ops check
    is at most 60 minutes old (`OPS_CHECK_MAX_AGE_MINS`) and has no `fail` line. A refused attempt is audited as `ops.deploy.blocked`
    ([`src/agents/ops/index.ts`](../../src/agents/ops/index.ts)).

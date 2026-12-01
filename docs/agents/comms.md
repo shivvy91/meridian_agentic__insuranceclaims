@@ -37,7 +37,8 @@ details. In `llm` mode, the model writes only a short opening paragraph.
   - an acknowledgment satisfies `ack_15d`;
   - a decision letter satisfies `decision_21d` (opening it first if proofs of loss were never marked) and closes the open `status_45d` cycle;
   - a status letter satisfies the current `status_45d` cycle and arms the next one;
-  - a timely §7B notice inside the 21-day window stamps `extendedAt` on `decision_21d`, so the clock does not breach at its due day
+  - a timely §7B notice inside the 21-day window stamps `extendedAt` on `decision_21d`, so the clock does not breach at its due day;
+    the extension holds only while every later status letter goes out on time (`extensionLapse`)
     ([ADR 0010](../adr/0010-regulatory-profiles-with-verification-flags.md), [DATA_MODEL.md § 6](../DATA_MODEL.md#6-sla-clock-lifecycle)).
 
 ## LLM usage
@@ -74,6 +75,23 @@ text is fenced with `wrapUntrusted`.
   after the decision.
 - **Letters are claimant-appropriate.** Status-letter reasons stay generic about internal triggers such as fraud scoring
   (`statusUpdateReason` in `runtime.ts`). HTML is inline-styled and escaped (`escapeHtml`), and only `http(s)` links are rendered (`safeHttpUrl`).
+- **Letters read the proof of loss as verification does.** The acknowledgment goes out before verification, so `proofOfLossBasis`
+  (`templates.ts`) applies verification's own rule, `proofOfLossComplete` (a signed form, or a repair estimate or invoice with
+  photos for physical damage). An insured whose estimate and photos came with the claim is told they serve as the proof of loss (no
+  form unless we ask) and that the decision comes within 21 days of receiving them, where verification starts the §7A clock. The
+  information request and the status letter use the same reading. When a proof of loss is on file and a request lists one anyway,
+  the letter asks for a new or corrected one ("We received your proof of loss on <date>; we have asked for a new or corrected one")
+  and says the decision comes as soon as the review is complete, not 21 days from a new receipt.
+- **A third-party claimant is never asked for a proof of loss.** Their acknowledgment gives "What a claim against our insured
+  needs" (how it happened, damage documents) in place of the proof-of-loss form, says our insured's policy rather than yours, and
+  promises 21 days only when that clock runs (documents came with the claim); otherwise the decision comes as soon as the
+  investigation is complete. Their status letter carries no first-party proof-of-loss sentence, and no letter's footer refers them
+  to "your policy".
+- **The homeowners and renters 60 days are stated with a date.** A homeowners or renters insured asked for a signed, sworn proof
+  of loss, with no signed form on file, is told the Duties After Loss condition's 60 days and the date they end, counted from the
+  first delivered request that named it (as `DENIAL_BEFORE_DUTY_LAPSED` counts them), so the acknowledgment and the information
+  request give one date. Never on Personal Auto Policy claims or to third parties; a claim-file notation, mailed later, states the
+  period without a date.
 
 ## Failure modes and how they surface
 

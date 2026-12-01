@@ -45,8 +45,8 @@ Charter. This is an independent implementation with its own design and vocabular
 | Dimension | Weight | Main signals (rules) |
 |---|---|---|
 | Conformance | 0.25 | Path deviations from trace replay (missing, out-of-order, unexpected, rework), failed attempts |
-| Decision quality | 0.20 | Recommendation consistent with coverage facts and indicators; payout reconciles; risk penalties; human correction (final stage) |
-| Timeliness | 0.15 | MDL-902 clocks met, running or breached; step durations against `expectedDurationMins` |
+| Decision quality | 0.20 | Recommendation consistent with coverage facts and indicators; payout reconciles (`contractPayout`: $0 for a third-party claimant, so a first-party amount on a third party's claim is a `payout_math` issue); risk penalties; human correction (final stage) |
+| Timeliness | 0.15 | MDL-902 clocks met, running or breached. A §7B-extended decision clock follows the status-letter cadence while the extension holds; once a status letter is missed (extension lapsed) it is graded from its 21-day date: −40 overdue, −25 decided late. Step durations against `expectedDurationMins` |
 | Data quality | 0.15 | FNOL completeness, extraction confidence, document checks |
 | Compliance | 0.15 | Control violations, SLA breaches, acknowledgment on file, jurisdiction resolved; at final: the written decision, attestation and findings |
 | Explainability | 0.10 | Rationale specificity, provisions cited, step summaries, reviewer notes |
@@ -163,8 +163,8 @@ A stale acceptance (409) writes no `charter.amendment.resolved` and no `charter.
 |---|---|
 | [`index.ts`](../../src/agents/assayer/index.ts) | `gradeStep`; re-exports the modules below |
 | [`charter.ts`](../../src/agents/assayer/charter.ts) | `DEFAULT_PROCESS_CHARTER`, `CONTROL_IDS`, `EDGE_CONDITIONS`, `CANONICAL_STEP_ORDER`, `THRESHOLD_KEYS`, `getActiveCharter`, `getCharterVersion`, `effectiveRouting`, `applyCharterChange`, `bumpMinor`, `assertThresholdStillTightens`, `resolveAmendment`, `withGovernanceLock` |
-| [`conformance.ts`](../../src/agents/assayer/conformance.ts) | `checkConformance`, `clockOutstandingBreach`, `countBySeverity` |
-| [`grading.ts`](../../src/agents/assayer/grading.ts) | `gradeClaim`, `computeRuleGrade`, `routeForDecision`, `DIMENSION_WEIGHTS`, `letterFor`, `clampDeduction` |
+| [`conformance.ts`](../../src/agents/assayer/conformance.ts) | `checkConformance`, `clockOutstandingBreach(clocks, clock, asOf)`, `decidedAfterLapsedExtension`, `extensionLapseNote`, `countBySeverity` |
+| [`grading.ts`](../../src/agents/assayer/grading.ts) | `gradeClaim`, `computeRuleGrade`, `routeForDecision`, `contractPayout`, `DIMENSION_WEIGHTS`, `letterFor`, `clampDeduction` |
 | [`calibration-log.ts`](../../src/agents/assayer/calibration-log.ts) | `recordHumanDecision`, `compareDecision`, `proposalBlueprint`, `PAYOUT_AGREEMENT_TOLERANCE` |
 | [`overlay.ts`](../../src/agents/assayer/overlay.ts) | `buildCharterOverlay`, `aggregateConformance`, `claimDeviations` |
 | [`prompt.ts`](../../src/agents/assayer/prompt.ts) | `GRADING_SYSTEM_PROMPT`, `GradingNarrativeSchema`, `MAX_LLM_DEDUCTION` |

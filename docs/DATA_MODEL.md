@@ -442,8 +442,8 @@ stateDiagram-v2
   in_progress --> approved: straight-through policy approves
   awaiting_human --> info_requested: reviewer requests information
   info_requested --> info_requested: further request
-  awaiting_human --> approved: approve or adjust
-  info_requested --> approved: approve or adjust
+  awaiting_human --> approved: approve or adjust (never on a third-party claim)
+  info_requested --> approved: approve or adjust (never on a third-party claim)
   awaiting_human --> denied: deny (provision required)
   info_requested --> denied: deny (provision required)
   approved --> paid: payout posted (payment step or webhook)
@@ -646,11 +646,18 @@ stateDiagram-v2
 
 - **Extended (`extendedAt`).** If the decision cannot be made within the 21 days, a §7B "more time needed" notice sent *inside* the
   window stamps `extendedAt` on `decision_21d`. The clock stays `open`, is not breached at its due day, and is `met` when the written
-  decision goes out. From then on the §7B 45-day status-letter cadence carries the timeliness obligation, and the compliance
-  evaluation judges whether the extension held (`DECISION_EXTENDED`, status-letter findings). The review queue order, the dashboard's
-  next deadline and the ops SLA-backlog check skip an open extended decision clock for the same reason, and the claim file shows
-  "Extended by §7B notice on <date> · 45-day status letters govern". With no such notice by the due day, the clock breaches
-  (compliance finding `DECISION_OVERDUE`, critical).
+  decision goes out. From then on the §7B 45-day status-letter cadence carries the timeliness obligation. The extension holds only
+  while every status letter goes out on time (`extensionHolds` / `extensionLapse` in `src/core/regulatory.ts`); once one is missed
+  or sent late, the clock counts from its own 21-day date again everywhere it is shown, and the compliance evaluation reports
+  `DECISION_OVERDUE` (still pending) or `DECISION_LATE` (decided after that date, although the clock is stored `met`). The review
+  queue order, the dashboard's next deadline and the ops SLA-backlog check skip an open extended decision clock while its extension
+  holds (`runningClocks`), and the claim file shows "Extended by §7B notice on <date> · 45-day status letters govern"; a lapsed one
+  reads "Extension lapsed (status letter cycle N missed)" followed by its countdown ("Overdue by N days" once past the date),
+  toned by that date again, and a decision made after the date under a lapsed extension reads "Decided N days after the due date ·
+  extension lapsed (…)" in the danger tone, not "Met · extended". The Assayer judges it the same way:
+  while the extension holds, the clock raises no `sla_breach` and no timeliness deduction; once a status letter is missed, a
+  pending clock past its 21-day date is a critical `sla_breach` (−40 timeliness) and a decision made after that date a warning
+  `sla_breach` (−25). With no such notice by the due day, the clock breaches (compliance finding `DECISION_OVERDUE`, critical).
 - **The SLA sweep.** `slaSweep(asOf)` refreshes statuses for every open claim without a communicated decision. It sends the §7B
   letter when the current cycle is due within 3 days (`STATUS_LETTER_LEAD_DAYS`) or overdue, and reports outstanding breaches. It runs
   daily through Vercel Cron, or on demand with a time-travel `asOf` (`POST /api/sla-sweep`).

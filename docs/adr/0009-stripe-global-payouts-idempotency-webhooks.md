@@ -32,7 +32,8 @@ account's payout method.
      replay of the failed one, so Stripe cannot dedupe it against the old key.
 2. **Payment eligibility is checked again at the rail.** `paymentEligibility` requires an `approved` decision with a positive
    whole-cent payout that the matched coverage allows. `undecided`, `denied` and `$0` are skipped without touching the rail.
-   An invalid or over-limit amount fails the step. A third-party claimant is never paid at the insured's address (`resolvePayee`).
+   An invalid or over-limit amount fails the step. A third-party claimant is never paid at the insured's address (`resolvePayee`),
+   and the review gate refuses to approve a third-party claim ([ADR 0006](0006-human-in-the-loop-gate.md)), so none reaches payment.
 3. **Settlement moves forward only.** `isAllowedPayoutTransition(from, to)` (in [`src/agents/payment/index.ts`](../../src/agents/payment/index.ts), re-exported by `src/core/runtime.ts`) allows the following, both for status polls and for webhooks:
 
    ```text

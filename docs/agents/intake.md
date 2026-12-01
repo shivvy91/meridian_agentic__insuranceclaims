@@ -26,7 +26,11 @@ verification agent's job.
 - `ctx.claim.intake`: [`IntakeResult`](../../src/core/types.ts). Fields: `claimant` {name, email?, phone?, `role` insured | third_party},
   `policyNumber?`, `lineOfBusiness?`, `lossDate?`, `lossType`, `lossLocation?`, `summary`, `damagedItems[]` (`DamagedItem`),
   `estimatedLossCents`, `injuriesReported`, `policeReportNumber?`, `missingInformation[]`, `completenessScore` 0..1, `confidence` 0..1,
-  `extractedAt`, `mode`.
+  `extractedAt`, `mode`. `role` is `third_party` when the FNOL names a claimant whose email and name do not match the resolved
+  policyholder's (a phone match counts only with a near-matching name; `claimantRole`, `claimantMatchesHolder`). Downstream,
+  verification records no first-party amount for a third party and the review gate refuses to approve one
+  ([ADR 0006](../adr/0006-human-in-the-loop-gate.md)). A household member who files under their own name is treated the same
+  way: a person can deny the claim or request information, not approve it.
 - `ctx.claim.compliance`: re-pointed at the policy's state with `rebaseJurisdiction` once the policy is known
   ([ADR 0010](../adr/0010-regulatory-profiles-with-verification-flags.md)).
 

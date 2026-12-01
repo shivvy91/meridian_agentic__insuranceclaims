@@ -74,7 +74,7 @@ enough: an information-request loop reaches only the ledger (`review.info_reques
   log. That is O(claims + events) per request, fine at demo volume and wrong for a production book of business.
 - **Seeding is quadratic, which caps the synthetic cohort near 70 claims.** Every ledger append reads and sorts the whole audit
   collection to find the head and then rewrites the whole `audit.json` file ([ADR 0012](0012-nextjs-vercel-cron-json-store.md)).
-  `npm run cohort` (the 70-claim Proving Cohort, then every insights section) ends with 3,285 ledger events, and seeding took 49.4
+  `npm run cohort` (the 70-claim Proving Cohort, then every insights section) ends with 3,263 ledger events, and seeding took 49.7
   seconds on 2026-12-01; a larger cohort grows roughly with the square of its size, and the API route may exceed a serverless time
   limit ([ADR 0014](0014-synthetic-proving-cohort.md)).
   This was not "fixed" inside the ledger as part of this work.

@@ -49,8 +49,10 @@ store, and a durable database would contradict "clone and run offline".
    a read-only public demo on synthetic data, with the simulated clock's “today” named; actions need an admin session (switched off
    when no token is configured); run it locally (the README quick start) to try everything. Admin-session visitors do not see it.
    Buttons stay visible and their refusals explain themselves: [`src/lib/api-client.ts`](../../src/lib/api-client.ts) words the
-   guard's 401 and its 503 `admin_token_not_configured` for the visitor, rather than adding a second, client-side notion of who may
-   act. An anonymous `GET /api/ops/check` on a production deployment never runs a check (it answers `{ report: null, fresh: false }`
+   guard's 401 and its 503 `admin_token_not_configured` for the visitor (the 503 by the `reason` it carries, so only a production
+   deployment is called read-only; a run refused for live integrations is told to set the token), rather than adding a second,
+   client-side notion of who may act. `POST /api/admin/session` with no token configured answers by the same `reason`: on a
+   production deployment, that there is no session to start and actions are refused, not that every action is allowed. An anonymous `GET /api/ops/check` on a production deployment never runs a check (it answers `{ report: null, fresh: false }`
    when none is stored), so a visitor's read writes no report and no ledger event.
 4. **Measure synthetic dates on the cohort's clock.** The cohort is forward-dated: day 0 is the build day and it runs about seven weeks
    ahead. Operational pages (Command Center, claims, review queue, claim file) take "now" per claim from

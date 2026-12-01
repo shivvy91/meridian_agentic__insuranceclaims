@@ -50,11 +50,15 @@ This is where "code owns the numbers" matters most ([ADR 0002](../adr/0002-struc
    - no responding coverage → **deny**, citing the insuring agreement;
    - an exclusion triggered → **deny**;
    - any high-severity indicator, or a score ≥ 0.5 → **investigate**;
+   - the claimant is not the named insured (a third party, or a failed named-insured check), the loss amounts conflict, or a theft
+     claim's duties are not yet met → **investigate**;
    - no amount stated → **investigate**;
    - otherwise → **approve**.
 3. One LLM call reviews the findings and returns judgment.
 4. `reconcileVerification` merges the two under the guardrails below.
-5. When `proofOfLossComplete` (a signed proof of loss, or an estimate plus photos for physical damage), the §7A clock starts.
+5. When `proofOfLossComplete` (a signed proof of loss, or an estimate plus photos for physical damage), the §7A clock starts at the
+   notice of loss (`submission.receivedAt`). The acknowledgment, sent before this step, applies the same function, so it already
+   tells the claimant which applies ([comms card](comms.md)).
 
 ## LLM usage
 
@@ -76,7 +80,12 @@ model is told the engine's numbers are authoritative.
   - rules *deny* or *investigate* stay as they are;
   - rules *approve* becomes *investigate* if the model says so, or if the signals it adds require investigation;
   - a model *deny* on a covered claim becomes *investigate*, because a denial needs a provision the rules established.
-- **The model never changes numbers.** `recommendedPayoutCents` and `recommendedReserveCents` come from the rules: 0 when not covered.
+- **The model never changes numbers.** `recommendedPayoutCents` and `recommendedReserveCents` come from the rules: 0 when not covered,
+  and 0 for a third-party claimant. No first-party amount is payable to a third party: a third-party claim is decided under the
+  insured's liability coverage, which this proof of concept does not model. `RuleFindings.paymentWithheld`
+  (`thirdPartyPaymentWithheld`) says why, the rationale repeats it (appended to the model's prose in model mode), and the insured's
+  arithmetic stays in the payout breakdown for reference only. A claimant whose named-insured check fails, but who is not a third
+  party, keeps the amount: insurable interest is for the reviewer.
 - **Model-added indicators are sanitized.**
   - Codes are normalized to UPPER_SNAKE case.
   - Rule-owned codes (`RULE_SIGNAL_CODES`) are refused: the model cannot assert or suppress a deterministic fact.
@@ -124,7 +133,7 @@ Calibration Log.
 | File | Role |
 |---|---|
 | [`index.ts`](../../src/agents/verification/index.ts) | `verifyStep`, `reconcileVerification`, `finalRecommendation`, `simulateJudgment`, `buildRuleRationale` |
-| [`rules.ts`](../../src/agents/verification/rules.ts) | `evaluateClaim`, `inForceAt`, `matchCoverage`, `computePayout`, `payoutBreakdown`, `findExclusions`, `documentChecks`, `fraudSignals`, `fraudScore`, `detectDuplicate`, `proofOfLossComplete`, `requiresInvestigation` |
+| [`rules.ts`](../../src/agents/verification/rules.ts) | `evaluateClaim`, `inForceAt`, `matchCoverage`, `computePayout`, `payoutBreakdown`, `findExclusions`, `documentChecks`, `fraudSignals`, `fraudScore`, `detectDuplicate`, `proofOfLossComplete`, `requiresInvestigation`, `claimantIsNotTheInsured`, `thirdPartyPaymentWithheld` |
 | [`prompt.ts`](../../src/agents/verification/prompt.ts) | `VERIFICATION_SYSTEM_PROMPT`, `VerificationJudgmentSchema`, `buildVerificationPrompt` |
 
 ## Tests

@@ -47,8 +47,8 @@ the communications agent and audits as actor `system:cron`.
 |---|---|---|
 | Acknowledgment | `ACK_ON_TIME`, `ACK_LATE`, `ACK_MISSING`, `ACK_PENDING`, `ACK_EXCEPTION_PAYMENT`, `ACK_CLOCK_MISSING`, `ACK_CLOCK_INCONSISTENT` | §6A |
 | Forms and instructions | `FORMS_PROVIDED`, `FORMS_NOT_EVIDENCED` | §6D |
-| Decision timeliness | `DECISION_ON_TIME`, `DECISION_LATE`, `DECISION_NOT_COMMUNICATED`, `DECISION_OVERDUE`, `DECISION_EXTENDED`, `DECISION_PENDING`, `DECISION_BEFORE_PROOF_OF_LOSS`, `DECISION_DELIVERY_PENDING`, `DECISION_CLOCK_MISSING`, `AWAITING_PROOF_OF_LOSS` | §7A / §7B |
-| Denial basis | `DENIAL_CITES_PROVISION`, `DENIAL_WITHOUT_PROVISION`, `DENIAL_LETTER_MISSING_PROVISION`, `DENIAL_BEFORE_DUTY_LAPSED` (warning: a denial resting on Duties After Loss with no written request delivered before it, or 60 days or fewer after the first request) | §7A |
+| Decision timeliness | `DECISION_ON_TIME`, `DECISION_LATE`, `DECISION_NOT_COMMUNICATED`, `DECISION_OVERDUE`, `DECISION_EXTENDED`, `DECISION_PENDING`, `DECISION_BEFORE_PROOF_OF_LOSS`, `DECISION_DELIVERY_PENDING`, `DECISION_CLOCK_MISSING`, `AWAITING_PROOF_OF_LOSS`. A §7B extension holds only while every status letter goes out on time (`extensionLapse`); once one is missed or late, the 21-day date binds again and the clock is `DECISION_OVERDUE` or `DECISION_LATE` | §7A / §7B |
+| Denial basis | `DENIAL_CITES_PROVISION`, `DENIAL_WITHOUT_PROVISION`, `DENIAL_LETTER_MISSING_PROVISION`, `DENIAL_BEFORE_DUTY_LAPSED` (warning, `CTRL-DENIAL-PROVISION`, on a denial resting on the policy's duties condition. It stays silent only when the file shows a duty with a period fixed by the policy lapsed: on HO-3/HO-4, more than 60 days after the first delivered written request that named the signed, sworn proof of loss, with no signed one on file. Otherwise it asks a reviewer to confirm: no written request delivered before the denial; that request 60 days or fewer before it; a duty with no fixed period (the Personal Auto Policy's condition, or an HO denial when no request named a proof of loss or a signed one came with the claim), where the detail applies `REASONABLE_TIME_DAYS` (30, a Meridian control setting, not policy text) from the first request and says whether that time had run; and a third-party claimant, whom the insured's duties do not bind) | §7A |
 | Status letters | `STATUS_LETTERS_ON_SCHEDULE`, `STATUS_LETTER_LATE`, `STATUS_LETTER_OVERDUE` | §7B |
 | File evidence | `FILE_RECONSTRUCTABLE`, `FILE_EVIDENCE_MISSING`, `FILE_TRACE_GAP`, `COMM_EVIDENCE_MISSING` | §4 |
 | Payment segregation | `PAYMENT_AFTER_DECISION`, `PAYMENT_WITHOUT_DECISION`, `PAYMENT_ON_DENIAL`, `PAYMENT_BEFORE_DECISION`, `PAYMENT_AMOUNT_MISMATCH`, `PAYMENT_NOT_COMPLETED`, `PAYMENT_MISSING`, `PAYMENT_CONFIRMATION_MISSING` | `CTRL-PAY-AFTER-DECISION` |
@@ -105,9 +105,9 @@ clocks, final grade). From the sweep: `compliance.sla_sweep` (actor `system:cron
 | File | Role |
 |---|---|
 | [`index.ts`](../../src/agents/compliance/index.ts) | `complianceCloseStep`, `ledgerFinding`, `mergeFindings` |
-| [`evaluate.ts`](../../src/agents/compliance/evaluate.ts) | `evaluateCompliance`, `FINDING_CONTROLS`, `EVALUATED_CODES`, `hasCriticalFinding` |
+| [`evaluate.ts`](../../src/agents/compliance/evaluate.ts) | `evaluateCompliance`, `FINDING_CONTROLS`, `EVALUATED_CODES`, `hasCriticalFinding`, `DUTIES_PROOF_OF_LOSS_DAYS` (60), `REASONABLE_TIME_DAYS` (30) |
 | [`audit-pack.ts`](../../src/agents/compliance/audit-pack.ts) | `buildAuditPack`, `AUDIT_PACK_FORMAT`, `AuditPack` types |
-| [`src/core/regulatory.ts`](../../src/core/regulatory.ts) | Clock helpers used throughout |
+| [`src/core/regulatory.ts`](../../src/core/regulatory.ts) | Clock helpers used throughout, including `missedStatusCycles`, `extensionLapse`, `extensionHolds` and `runningClocks`, which the evaluation and every display of a clock share |
 | [`src/core/runtime.ts`](../../src/core/runtime.ts) | `slaSweep`, `isStatusLetterDue`, `statusUpdateReason`, `verifyLedger` |
 
 ## Tests

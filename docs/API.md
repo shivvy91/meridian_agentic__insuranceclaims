@@ -37,7 +37,7 @@ Errors are mapped centrally by `handleError`:
 | 404 | `not_found` | `NotFoundError`: unknown claim, proposal, charter version, proving run, source document, drafting run or finding |
 | 409 | `conflict` | `ConflictError`: claim not awaiting review, proposal already resolved, a stale threshold amendment, production deploy gate closed, and the conflicts listed with each Process Insights and Sourcebook route |
 | 500 | `internal_error` | Anything unexpected. The body carries only an opaque `errorId`; details go to the server log only, never a stack trace |
-| 503 | `admin_token_not_configured` | Admin guard: no `MERIDIAN_ADMIN_TOKEN` on a production deployment or with any live integration |
+| 503 | `admin_token_not_configured` | Admin guard: no `MERIDIAN_ADMIN_TOKEN` on a production deployment or with any live integration. The body also carries `reason`: `production` or `live_integrations` (`production` wins when both apply) |
 
 The ops routes also map Vercel errors: **502** `vercel_api_error` and **500** `vercel_not_configured`
 ([`ops/_lib/errors.ts`](../src/app/api/ops/_lib/errors.ts)). `POST /api/demo/cohort` replaces the opaque 500 with
@@ -65,10 +65,18 @@ Four mechanisms, each scoped to particular routes.
 3. **No token configured.** Requests are allowed only in local POC mode: not a production deployment, and every integration mocked.
    On a production deployment (`VERCEL_ENV=production` or `MERIDIAN_DEPLOYMENT=production`), or with any integration live
    (`MERIDIAN_LIVE_INTEGRATIONS`), the guard **fails closed** with 503 `admin_token_not_configured` (`adminTokenMandatory`).
+   Its body adds `reason`: `production` on a production deployment (even with live integrations too), `live_integrations`
+   otherwise (`adminTokenRequiredReason`):
 
-The dashboard's buttons word the guard's 401 (an admin session is needed) and its 503 `admin_token_not_configured` (this
-deployment is read-only) as plain messages ([`src/lib/api-client.ts`](../src/lib/api-client.ts)); API clients get the JSON body,
-codes and headers described above.
+   ```json
+   { "error": "MERIDIAN_ADMIN_TOKEN must be configured on a production deployment or when live integrations are enabled.", "code": "admin_token_not_configured", "reason": "production" }
+   ```
+
+The dashboard's buttons word the guard's 401 (an admin session is needed) and its 503 `admin_token_not_configured` as plain
+messages ([`src/lib/api-client.ts`](../src/lib/api-client.ts)). The 503 is worded by its `reason`: for `production`, the
+deployment is read-only and an action can be tried by running Meridian locally; for `live_integrations`, actions are refused
+until `MERIDIAN_ADMIN_TOKEN` is set on this server and the owner signs in on Integrations & Ops; with no recognized reason, a
+wording true in both cases. API clients get the JSON body, codes and headers described above.
 
 Read-only `GET` routes are not guarded, except `GET /api/ops/check?fresh=1` and the two Sourcebook reads that return pasted
 document text (`GET /api/sourcebook/sources?include=text`, `GET /api/sourcebook/drafts?include=text`). Put the deployment behind
@@ -246,6 +254,7 @@ Record a human-in-the-loop decision on a claim that is `awaiting_human` or `info
 |---|---|
 | 400 | `"Invalid request: denialProvision: a denial must cite the specific policy provision relied on (MDL-902 §7A)"` |
 | 400 | `"approvedPayoutCents exceeds the <coverage> limit of $…"` (issues: `approvedPayoutCents: must be ≤ …`) |
+| 400 | `approve` or `adjust` on a third-party claim (intake role `third_party`): `"Invalid review: decision: The claimant is a third party, not the insured. …"` (`THIRD_PARTY_PAYMENT_REFUSAL` in `src/core/hitl.ts`). Deny citing the basis, or request information |
 | 404 | Unknown claim |
 | 409 | `"Claim CLM-2026-000001 is closed; only claims awaiting human review can be decided"` |
 
@@ -286,8 +295,10 @@ curl -s "$BASE/api/claims/CLM-2026-000001/audit-pack?inline=1" | jq '.chainProof
 
 ### GET /api/review-queue
 
-Claims with status `awaiting_human` or `info_requested`, ordered by their earliest running regulatory deadline (an open §7A decision
-clock extended by a timely §7B more-time notice does not count; its 45-day status-letter clock does), then by creation time.
+Claims with status `awaiting_human` or `info_requested`, ordered by their earliest running regulatory deadline (`runningClocks`: an
+open §7A decision clock extended by a timely §7B more-time notice does not count while the extension holds, and its 45-day
+status-letter clock does; once a status letter is missed, the extension has lapsed and the decision clock counts from its 21-day
+date again), then by creation time.
 
 **200** `{ "count": number, "claims": ClaimRecord[] }`
 
@@ -1073,10 +1084,15 @@ Starts a browser admin session. It runs the same-origin check (403 `cross_site_r
 
 | Status | Body | When |
 |---|---|---|
-| 200 | `{ "required": false, "message": "No admin token is configured — every action is allowed (POC mode)." }` | No `MERIDIAN_ADMIN_TOKEN` |
+| 200 | `{ "required": false, "message": "No admin token is configured — every action is allowed (POC mode)." }` | No `MERIDIAN_ADMIN_TOKEN`, in local POC mode (not a production deployment, every integration mocked) |
+| 200 | `{ "required": false, "reason": "production", "message": "No admin token is configured, so there is no admin session to start: this deployment is read-only, and actions that change data are refused." }` | No token on a production deployment, including when integrations are also live |
+| 200 | `{ "required": false, "reason": "live_integrations", "message": "No admin token is configured, so there is no admin session to start. Live integrations are enabled, so actions that change data are refused until MERIDIAN_ADMIN_TOKEN is set on this server; then sign in with it." }` | No token, live integrations, not a production deployment |
 | 200 | `{ "required": true, "message": "Admin session started for 8 hours." }` with `Set-Cookie: meridian_admin=v1.<exp>.<mac>; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800[; Secure]` | Token matches. `Secure` is added when the request arrived over https (including `X-Forwarded-Proto`) |
 | 401 | `{ "error": "That admin token is not valid.", "code": "unauthorized" }` | Wrong token |
 | 400 | `validation_error` | Missing token, or not JSON |
+
+`reason` is the same as in the admin guard's 503 `admin_token_not_configured` (`adminTokenRequiredReason`). With no token
+configured the route answers before reading the body.
 
 ### DELETE /api/admin/session
 

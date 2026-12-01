@@ -109,7 +109,7 @@ review they write starts its notes with "Scripted cohort review".
 | Verification recommends | The script does |
 |---|---|
 | deny | Deny, citing the exclusion on file, else the policy-period provision, else the insuring agreement |
-| investigate | The script clears the referral in half of the scripts, and only when a payable amount and no high-severity indicator are on file: it approves the payable amount at once, or (60% of scripts) after an information request and a 2 to 20 day wait. Otherwise it requests information under the Duties After Loss condition (reason code `DUTIES_AFTER_LOSS_REQUEST`) and takes no further action: the claim waits, `info_requested`, while the daily sweep sends its §7B status letters. It never denies for unmet duties; the 60-day proof-of-loss window is longer than the cohort |
+| investigate | The script clears the referral in half of the scripts, and only when a payable amount and no high-severity indicator are on file and the claimant is not a third party: it approves the payable amount at once, or (60% of scripts) after an information request and a 2 to 20 day wait. Otherwise it requests information and takes no further action: the claim waits, `info_requested`, while the daily sweep sends its §7B status letters. An insured is asked under the policy's duties condition (reason code `DUTIES_AFTER_LOSS_REQUEST`) for the items intake listed as missing, else documents that support the amount, with a signed, sworn proof of loss only when none is on file. A third-party claimant is asked for a written statement of how the accident (or damage) happened and who was involved, plus intake's gaps or the damage documents not on file (`THIRD_PARTY_INFO_REQUEST`), never a proof of loss. The script never clears a third-party claimant's referral: verification records no first-party amount for a third party, and the gate refuses approve and adjust on one. It never denies a referral it does not clear, so nothing is denied for unmet duties (only the homeowners and renters sworn proof of loss has a fixed period, and its 60 days are longer than the cohort) |
 | no verification result | Treated as a referral the script cannot clear: an information request, then the claim waits |
 | approve | Approve the recommended amount, except water or fire approvals above $2,500: 70% of scripts reduce them by 15% with reason code `BETTERMENT_REMOVED` |
 
@@ -122,10 +122,10 @@ banner, and printed by the scripts.
 
 | Effect | Full cohort | Why it is there |
 |---|---|---|
-| Reviews held past the decision due date | 3 | SLA-breach deviations. See the outage note below. A held review decides at once where the table has a decision; a referral the script does not clear gets its information request late instead |
+| Reviews held past the decision due date | 3 | SLA-breach deviations. See the outage note below. A held review decides at once where the table has a decision; a referral the script does not clear gets its information request late instead (seed 7: CLM-2026-000018, a third-party claimant, gets its information request after the due date; its decision clock stays breached and the claim waits, `info_requested`, with no decision on file) |
 | Straight-through payouts returned the day after payment and re-issued | 3 | Rework paths, through the real payout-update and re-issue path |
 | Claims left waiting at the human gate | 4 | Work in progress |
-| Referrals waiting for requested information | 18 (seed 7) | Uncleared referrals pend instead of being denied before the duty could lapse. The banner lists them and says how old the oldest request was on the last simulated day (45 days for seed 7) |
+| Referrals waiting for requested information | 19 (seed 7: 15 homeowners or renters insureds, 6 of them asked for a sworn proof of loss; 2 Personal Auto Policy insureds; 2 third-party claimants) | Uncleared referrals pend instead of being denied before the duty could lapse. The banner lists them, breaks them down from the claim files (only the sworn proof of loss on the homeowners and renters forms has a 60-day period; the Personal Auto Policy's duties condition sets none, and the insured's duties do not bind a third party), and says how old the oldest request was on the last simulated day (45 days for seed 7) |
 | Betterment reductions | as scripted | Reviewer corrections, which create the Calibration Log amendment (an added control) |
 | Threshold amendment on day 13 | 1 | `cohort-owner` runs a what-if proving run on `routing.autoApproveLimitCents` at $2,500, files it as an impact-study amendment and accepts it, so wave B is graded under charter 1.1.0 and there are two version cohorts |
 
@@ -205,7 +205,12 @@ marker its reader accepts, with 40 errors listed, the rest counted, and the exac
 `tests/insights/review-security.routes.test.ts`: a failure after the wipe leaves the synthetic claims under the
 provisional marker, the route's 500 says so, and a finished run replaces the marker.
 
-The full 70-claim cohort is exercised by `npm run cohort`, not by the unit run.
+`tests/e2e/cohort-letters.test.ts` seeds the full 70-claim cohort once (about a minute) and pins its counts (49
+scripted reviews: 28 decisions and 21 information requests; 47 closed and 23 open; 11 denials), that no third-party
+claimant is approved, paid or sent an acceptance letter and that the held third-party review stays an open, breached
+clock, that no request asks for a proof of loss already on file, that every acknowledgment reads the proof of loss as
+verification does, that no letter puts the insured's proof of loss or duties to a third party, the 60-day date, and the
+breakdown of the 19 waiting referrals. `npm run cohort` runs the same seeding and prints every section.
 
 ## API
 

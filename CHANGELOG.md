@@ -12,26 +12,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### Audit of the live showcase
 A page-by-page audit of the deployed read-only showcase, as a visitor sees it, found figures that were wrong or did not
 say what they counted, refusals that did not explain themselves, a read that wrote to the ledger, and a cohort that
-denied claims before the duty it cited could lapse. Each code fix has a regression test; the full suite is 2,467 tests
-in 104 files.
+denied claims before the duty it cited could lapse. Each code fix has a regression test; the full suite was 2,467 tests
+in 104 files when the audit closed (2,541 in 107 after the code review below).
 - **§7B-extended decision clocks no longer read as overdue.** A §7A decision clock that a timely §7B "more time" notice
   had extended was still judged by its 21-day date outside the engine: the home headline, `/review`, the `/claims` SLA
   column and the claim file showed it as "Overdue by N days", and the ops check listed it as past due. `nextDeadline`
   (`src/lib/claims-view.ts`), the review-queue order (`src/core/runtime.ts`) and `slaBacklogCheck` now skip an open
-  extended decision clock, so its 45-day status-letter clock is the next deadline, as in the compliance evaluation. The
-  claim file reads "Extended by §7B notice on <date> · 45-day status letters govern", and a decision made after the
-  21-day date under the extension reads "Met · extended by §7B notice on <date>". A breached clock still counts. The
-  Assayer's roster monogram is AS (was CG).
+  extended decision clock while the extension holds (a lapsed one counts again; see the code review below), so its
+  45-day status-letter clock is the next deadline, as in the compliance evaluation. The claim file reads "Extended by
+  §7B notice on <date> · 45-day status letters govern", and a decision made after the 21-day date under the extension
+  reads "Met · extended by §7B notice on <date>". A breached clock still counts. The Assayer's roster monogram is AS
+  (was CG).
 - **Home and AI Ops figures say what they count.** Straight-through has one definition on both pages: the decided
   claims the straight-through policy decided, out of all decided claims (`straightThroughOfDecided`), shown with its
-  counts ("19 of 48 decided claims" on the cohort, "—" when nothing is decided). AI Ops used to show a share of routed
+  counts ("19 of 47 decided claims" on the cohort, "—" when nothing is decided). AI Ops used to show a share of routed
   claims. `DashboardMetrics` gains `straightThroughClaims` and `decidedClaims`, and `AiQualitySummary` gains
   `quality.decided`. The Offline evaluation card names the split the gate scores (dev), says its case count spans all
   splits (with a per-split breakdown) and says which split the failing cases are in (all 3 are holdout cases in the
   shipped report). The home feed is titled Latest activity, and cohort events on a simulated clock ahead of the wall
   clock show their date instead of "just now" (`ActivityFeed` gains an `absolute` prop). The ledger tile formats its
   event count with a thousands separator. The review callout says who the queued claims are waiting on ("4 claims
-  waiting for a human decision · 18 waiting on information from the claimant" on the cohort, where it read "22 claims
+  waiting for a human decision · 19 waiting on information from the claimant" on the cohort, where it read "23 claims
   waiting for a human decision"; `queueTitle` in `src/lib/claims-view.ts`), and the Claims tile hint splits "with a
   reviewer" from "awaiting the claimant".
 - **`/regulatory` states the routing limits in force.** Its four-eyes row printed the operator setting ($5,000) while the
@@ -40,15 +41,16 @@ in 104 files.
   the operator setting used while seeding. The `/charter` conformance heatmap counts handler attempts, so its columns
   read Attempts and Per attempt. The Version Cohorts caveat says the two cohorts can differ in claim mix.
 - **A refused action explains itself, and an anonymous read never writes.** `callApi` (`src/lib/api-client.ts`) words
-  the admin guard's 401 (an admin session is needed) and its 503 `admin_token_not_configured` (this deployment is
-  read-only) for the person at the button; the API's JSON, codes and headers are unchanged. On a production deployment,
-  `GET /api/ops/check` with no stored report answers `{ report: null, fresh: false }` instead of running a check that
-  stored a report and appended an `ops.check` event; outside production it still runs a first one. The `/integrations`
-  empty states are true on the showcase, and the mock Vercel adapter's deployment list is labelled simulated. The
-  read-only notice names the simulated clock's "today", and `/audit` says that cohort events carry the simulated clock,
-  one tick a day at 12:00 UTC, so their order is the ledger sequence. Page titles read Review Queue and Audit Ledger,
-  "Assayer" is capitalised where it names the agent, the meta description no longer reads "a assayer" (Open Graph tags
-  added), and the notice's fallback repository link uses the repository's current name.
+  the admin guard's 401 (an admin session is needed) and its 503 `admin_token_not_configured` (by the `reason` it now
+  carries: read-only for `production`; set `MERIDIAN_ADMIN_TOKEN` and sign in for `live_integrations`, which a local run
+  with live integrations gets) for the person at the button; the API's JSON, codes and headers are otherwise unchanged.
+  On a production deployment, `GET /api/ops/check` with no stored report answers `{ report: null, fresh: false }`
+  instead of running a check that stored a report and appended an `ops.check` event; outside production it still runs a
+  first one. The `/integrations` empty states are true on the showcase, and the mock Vercel adapter's deployment list is
+  labelled simulated. The read-only notice names the simulated clock's "today", and `/audit` says that cohort events
+  carry the simulated clock, one tick a day at 12:00 UTC, so their order is the ledger sequence. Page titles read Review
+  Queue and Audit Ledger, "Assayer" is capitalised where it names the agent, the meta description no longer reads "a
+  assayer" (Open Graph tags added), and the notice's fallback repository link uses the repository's current name.
 - **A re-issued payment says it replaces the returned one.** After the bank returned a posted payout and it was
   re-issued, the claimant got a second "Payment sent" letter that never mentioned the return. The re-issued payout's
   letter is now titled "Payment re-sent" and names the returned payment's reference and return date, saying this payment
@@ -59,28 +61,112 @@ in 104 files.
 - **New compliance finding `DENIAL_BEFORE_DUTY_LAPSED`** (warning, `CTRL-DENIAL-PROVISION`). It fires on a denial that
   rests on the Duties After Loss condition (reason code `DUTIES_AFTER_LOSS`, or a provision that names the condition)
   when no written request reached the claimant before it (a claim-file notation does not count), or when it came 60
-  calendar days or fewer after the first request. It is a warning because the file cannot show whether another duty
-  lapsed: like other warnings it takes 5 points off the final grade's compliance dimension and does not fail
-  attestation. The hand-built suspicious-theft scenario (request on day 0, denial on day 61) raises none.
+  calendar days or fewer after the first request (the code review below counts from the request that named the sworn
+  proof of loss and adds the Personal Auto Policy and third-party cases). It is a warning because the file cannot show
+  whether another duty lapsed: like other warnings it takes 5 points off the final grade's compliance dimension and does
+  not fail attestation. The hand-built suspicious-theft scenario (request on day 0, denial on day 61) raises none.
 - **The Proving Cohort no longer denies for unmet duties.** A referral the scripted reviewer did not clear was denied
-  under Duties After Loss, inside a cohort whose whole simulated span is shorter than the 60 days the condition gives the
-  insured. It now gets an information request (reason code `DUTIES_AFTER_LOSS_REQUEST`) and waits, `info_requested`,
-  while the daily sweep sends its §7B status letters; a cleared referral is approved as before. The generator's draws are
-  unchanged, and every claim verification did not refer for investigation keeps its earlier outcome (pinned by a test).
-  The banner counts decisions and information requests separately and lists the waiting referrals; `cohort.seeded`
-  gains `awaitingInformation`. Seed 7 now gives (before in brackets): 49 scripted reviews, 29 decisions and 20
-  information requests (58 reviews, 11 requests); 11 denials (29, 18 of them under Duties After Loss); 48 closed and 22
-  open claims, 18 of them waiting for requested information, the oldest request 45 days old (66 and 4); straight-through
-  19 of 48 decided claims (19 of 66); human–agent agreement 24 of 29 (42 of 47); gate dwell median 3.0 days and 90th
-  percentile 22.0 days over 29 decided waits (21.0 days over 47); Trace Register 1,300 events (1,453); 3,285 ledger
-  events from `npm run cohort` and 3,280 in the showcase snapshot (3,592 and 3,587). No `DENIAL_BEFORE_DUTY_LAPSED`
-  finding fires in the cohort.
+  under Duties After Loss, inside a cohort whose whole simulated span is shorter than the 60 days the condition gives
+  the insured. It now gets an information request (reason code `DUTIES_AFTER_LOSS_REQUEST`) and waits, `info_requested`,
+  while the daily sweep sends its §7B status letters; a cleared referral is approved as before. The generator's draws
+  are unchanged, and every claim verification did not refer for investigation keeps its earlier outcome (pinned by a
+  test). The banner counts decisions and information requests separately and lists the waiting referrals;
+  `cohort.seeded` gains `awaitingInformation`. Seed 7 then gave (before in brackets; the code review below moves several
+  of these): 49 scripted reviews, 29 decisions and 20 information requests (58 reviews, 11 requests); 11 denials (29, 18
+  of them under Duties After Loss); 48 closed and 22 open claims, 18 of them waiting for requested information, the
+  oldest request 45 days old (66 and 4); straight-through 19 of 48 decided claims (19 of 66); human–agent agreement 24
+  of 29 (42 of 47); gate dwell median 3.0 days and 90th percentile 22.0 days over 29 decided waits (21.0 days over 47);
+  Trace Register 1,300 events (1,453); 3,285 ledger events from `npm run cohort` and 3,280 in the showcase snapshot
+  (3,592 and 3,587). No `DENIAL_BEFORE_DUTY_LAPSED` finding fires in the cohort.
 - **Docs.** `SECURITY.md` and `CODE_OF_CONDUCT.md` no longer carry placeholder contact addresses: security reports go
   through GitHub's private vulnerability reporting, otherwise through the owner's GitHub profile, and conduct reports go
   to the owner the same way. The README documentation table counts 16 ADRs. `MERIDIAN_PUBLIC_BASE_URL` is marked reserved
   (parsed into the config, read by no code) in `docs/DEPLOY_VERCEL.md` and `.env.example`, and the README no longer
   recommends setting it. The cohort figures, the API reference, the agent cards and ADRs 0013, 0014 and 0016 now
   describe the behaviour above.
+
+#### Independent code review of the audit fixes
+An independent code review of the audit's fixes, by two reviewers, found a lapsed §7B extension still shown and graded
+as valid, a duties check counting from the wrong letter, letters that contradicted verification about the proof of loss,
+a refusal worded for the wrong reason, and a third-party claimant approved and paid under the insured's first-party
+coverage. Each fix has a regression test; the full suite is 2,541 tests in 107 files, and `npm run eval:ci` passes.
+- **A lapsed §7B extension reads as overdue everywhere.** The claim clock list, the claim's tone, the review-queue
+  order, the home headline and the ops SLA check treated any decision clock with `extendedAt` as validly extended, while
+  the compliance evaluation voids the extension once a status letter is missed or late (`DECISION_OVERDUE` /
+  `DECISION_LATE`). `src/core/regulatory.ts` now exports the one judgment both sides use: `missedStatusCycles` (moved
+  from the compliance evaluation), `extensionLapse`, `extensionHolds` and `runningClocks`. The claim file reads
+  "Extension lapsed (status letter cycle N missed)" with its countdown, and a decision made after the due date under a
+  lapsed extension reads "Decided N days after the due date · extension lapsed (…)" in the danger tone, not "Met ·
+  extended"; the ops item notes the lapse. The Assayer judges it the same way (`clockOutstandingBreach`, the timeliness
+  dimension): under a lapsed extension a pending clock past its 21-day date is a critical SLA breach (−40 timeliness)
+  and a decision made after that date a warning (−25), each naming the missed cycle; a valid extension still reads "the
+  45-day status-letter cadence governs". The cohort has no lapsed extension, and its grades are unchanged.
+- **`DENIAL_BEFORE_DUTY_LAPSED` counts from the request that named the proof of loss.** On HO-3/HO-4 the 60 days now run
+  from the first delivered acknowledgment or information request whose itemized list named the signed, sworn proof of
+  loss, not from the first request of any kind; the blank forms every letter links do not count. The Personal Auto
+  Policy's duties condition fixes no period, and when no request named a proof of loss, or a signed one came with the
+  claim, the 60-day duty does not apply: such a denial is always flagged for a reviewer to confirm, and the detail says
+  whether `REASONABLE_TIME_DAYS` (30 days after the first written request, a Meridian control setting, not policy text)
+  had run. A duties denial against a third-party claimant is always flagged: the insured's duties condition does not
+  bind them. Severity stays warning, and the suspicious-theft scenario still raises none.
+- **Cohort information requests no longer ask for a second proof of loss.** The scripted reviewer asked for "A signed,
+  sworn proof of loss" on every referral it did not clear, so claimants who had sent one with their FNOL, or whose
+  estimate and photos count as one, were asked again after the acknowledgment said it was on file. It now reads the
+  claim file and asks for documents that support the amount instead; a letter that lists a proof of loss while one is on
+  file asks for a new or corrected one and promises no fresh 21 days. A third-party claimant gets a liability request
+  (reason code `THIRD_PARTY_INFO_REQUEST`): a written statement of how the accident happened and who was involved, plus
+  intake's gaps or the damage documents not on file, never a proof of loss. The planted-effects line no longer justifies
+  every waiting referral with the 60 days an insured has to send a proof of loss; it breaks them down from the claim
+  files. Amount documents on a collision or water claim are no longer explained as proof that the claimant owned the
+  items (`whyNeeded`).
+- **Letters read the proof of loss as verification does.** Acknowledgments go out before verification, so about 30
+  cohort claims whose repair estimate and photos count as proofs of loss were told to complete, sign and return a proof
+  of loss and promised 21 days from its receipt, while verification started the §7A clock at the notice of loss. Every
+  letter now applies verification's `proofOfLossComplete` (`proofOfLossBasis` in `templates.ts`): those claimants are
+  told the estimate and photos serve as the proof of loss and get the 21 days from receiving them. A third-party
+  claimant's acknowledgment and status letter no longer use first-party proof-of-loss wording or refer to "your policy";
+  the acknowledgment gives what a claim against our insured needs instead. A homeowners or renters insured asked for a
+  signed, sworn proof of loss is told the Duties After Loss condition's 60 days and the date they end, the same date in
+  every letter and in the compliance check; Personal Auto Policy claimants and third parties are not.
+- **A refused action is worded for why the token is required.** `callApi` worded every 503 `admin_token_not_configured`
+  as a read-only deployment, which is false on a local run with live integrations and no `MERIDIAN_ADMIN_TOKEN`, where
+  setting the token is the fix. The 503 body now carries `reason` (`adminTokenRequiredReason`): `production`, which wins
+  when both apply, or `live_integrations`. The dashboard keeps the read-only wording for `production` and says to set
+  `MERIDIAN_ADMIN_TOKEN` and sign in on Integrations & Ops for `live_integrations`. `POST /api/admin/session` with no
+  token configured no longer says every action is allowed outside local POC mode: on a production deployment or with
+  live integrations it answers that actions are refused and carries the same `reason`. The ops check no longer calls a
+  local run with live integrations a deployment.
+- **A third-party claimant is no longer paid under the insured's first-party coverage.** Verification referred a
+  third-party claim but still recorded the insured's Collision arithmetic as the recommended payout ($3,400 − $500 =
+  $2,900), the review gate accepted an approval of it, the payment agent paid the third party, and the Proving Cohort's
+  scripted reviewer approved CLM-2026-000018 for $2,900 with an acceptance letter about "your deductible". The synthetic
+  policies carry no liability coverage, so this proof of concept cannot settle a third-party liability claim.
+  Verification now records $0 (payout and reserve) with the reason, keeping the insured's arithmetic in the breakdown
+  for reference; the review gate refuses approve and adjust on a third-party claim (`THIRD_PARTY_PAYMENT_REFUSAL`; deny
+  and request information stay allowed), and the review form disables both with the same message before submit; the
+  Assayer reconciles $0 and flags a first-party amount on a third party's claim as payout math; and the cohort never
+  clears such a referral. CLM-2026-000018, one of the three planted late reviews, now gets its information request after
+  its decision due date: its decision clock stays breached and the claim waits, `info_requested`. SLA breaches stay 3 of
+  70.
+- **Seed 7 now gives** (before in brackets): 28 decisions and 21 information requests (29, 20); 12 approved by a
+  reviewer (13); 47 closed and 23 open claims (48, 22), 19 of them waiting for requested information (18): 15 homeowners
+  or renters insureds, 6 of them asked for a sworn proof of loss, 2 Personal Auto Policy insureds and 2 third-party
+  claimants (1); straight-through 19 of 47 decided claims (19 of 48); human–agent agreement 23 of 28 (24 of 29), with
+  reviewer overrides 5 of 28 (5 of 29); total paid $125,320 over 36 payouts ($128,220 over 37); gate dwell median 2.0
+  days and 90th percentile 21.0 days over 28 decided waits (3.0, 22.0 and 29); v1.0.0 reviewer agreement 11 of 14 (12 of
+  15); Trace Register 1,292 events (1,300); 3,263 ledger events from `npm run cohort` (3,285) and 3,258 in the showcase
+  snapshot (3,280). The proving runs, the version cohorts' straight-through counts, rework, SLA breaches and the dossier
+  are unchanged.
+- **Eval reports regenerated.** `evals/reports/latest.json` and `latest.md` were regenerated on the current engine.
+  Apart from run dates and latencies, the only change is the `auto-third-party-claimant` observation's recommended
+  payout, now $0.00 (was $2,900.00); its payout label is `null`, so no payout check scores it, and every metric and
+  check result is unchanged: dev 29 of 29, all splits 52 of 55, the same three holdout misses. The latest-run table in
+  `docs/EVALS.md` now matches the report's fraud-signal recall row (holdout 6 of 7, all 16 of 17; it read 6 of 6 and 16
+  of 16).
+- **Docs.** The compliance, verification, comms, assayer, payment, intake and ops agent cards, ADRs 0006, 0009, 0010,
+  0012, 0013, 0014 and 0016, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/DATA_MODEL.md`, `docs/DEPLOY_VERCEL.md`,
+  `docs/AI_GOVERNANCE.md`, `docs/CASE_STUDY.md`, `docs/EVALS.md`, the Proving Cohort doc and the README describe the
+  behaviour and figures above.
 
 #### Process Insights correctness review
 - **Stale threshold amendments are refused at acceptance (409).** Two threshold amendments could each be a valid

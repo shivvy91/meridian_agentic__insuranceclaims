@@ -19,7 +19,9 @@ webhook settles the payout asynchronously.
 - `ctx.claim.decision` (`outcome`, `payoutCents`, `decidedAt`, `decidedBy`) and `ctx.claim.verification.coverageMatched`, from
   [`ClaimRecord`](../../src/core/types.ts).
 - The payee (`resolvePayee`): the claimant's name and email from intake or the FNOL. For a first-party claimant, gaps are filled from
-  the policyholder. A third-party claimant is never paid at the insured's address.
+  the policyholder. A third-party claimant is never paid at the insured's address, and the review gate refuses to approve a
+  third-party claim (`THIRD_PARTY_PAYMENT_REFUSAL`; straight-through already blocks one), so none reaches payment. The payment
+  agent itself has no third-party check.
 - `ctx.integrations.payments`: [`PaymentRail`](../../src/core/integrations.ts) (`ensureRecipient`, `createPayout`, `getPayout`).
 
 ## Outputs
