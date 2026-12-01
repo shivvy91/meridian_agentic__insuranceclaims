@@ -126,3 +126,14 @@ export function agentInitials(name: string): string {
 export function laneClass(lane: string): string {
   return `lane-${lane.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 }
+
+/**
+ * Home-page review callout title: "4 claims waiting for a human decision · 18 waiting on information from the
+ * claimant", leaving out a part that is zero. The review queue holds both kinds of claim.
+ */
+export function queueTitle(awaitingDecision: number, awaitingInfo: number): string {
+  const claims = (n: number) => `${n} claim${n === 1 ? "" : "s"}`;
+  if (awaitingDecision === 0) return `${claims(awaitingInfo)} waiting on information from the claimant`;
+  const decision = `${claims(awaitingDecision)} waiting for a human decision`;
+  return awaitingInfo > 0 ? `${decision} · ${awaitingInfo} waiting on information from the claimant` : decision;
+}

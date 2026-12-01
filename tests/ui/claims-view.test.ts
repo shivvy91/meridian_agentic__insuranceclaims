@@ -13,6 +13,7 @@ import {
   latestGrade,
   nextDeadline,
   payoutCents,
+  queueTitle,
 } from "@/lib/claims-view";
 import { STATUSES, makeClaimFixture, makeGrade } from "./fixtures";
 
@@ -85,6 +86,13 @@ describe("claim view helpers", () => {
     expect(isClaimStatus("awaiting_human")).toBe(true);
     expect(isClaimStatus("pending")).toBe(false);
     expect(isClaimStatus(undefined)).toBe(false);
+  });
+
+  it("titles the review callout by who the queued claims are waiting on, leaving out a zero part", () => {
+    expect(queueTitle(4, 18)).toBe("4 claims waiting for a human decision · 18 waiting on information from the claimant");
+    expect(queueTitle(1, 0)).toBe("1 claim waiting for a human decision");
+    expect(queueTitle(0, 18)).toBe("18 claims waiting on information from the claimant");
+    expect(queueTitle(0, 1)).toBe("1 claim waiting on information from the claimant");
   });
 });
 

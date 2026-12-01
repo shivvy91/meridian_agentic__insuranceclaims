@@ -8,7 +8,7 @@ import { Card, EmptyState, KpiTile, PageHeader } from "@/components/ui";
 import { getMeridian } from "@/core/runtime";
 import type { AuditEvent, DashboardMetrics } from "@/core/types";
 import { displayClock, nowForClaim, nowForEvent } from "@/lib/display-clock";
-import { claimantName, nextDeadline } from "@/lib/claims-view";
+import { claimantName, nextDeadline, queueTitle } from "@/lib/claims-view";
 import { formatCents, formatCountdown, formatPercent, shortHash } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -21,11 +21,13 @@ function gradeLetter(score: number): string {
 
 function Kpis({ metrics, ledger }: { metrics: DashboardMetrics; ledger: { count: number; headHash: string; brokenAtSeq?: number } }) {
   const open = metrics.totalClaims - metrics.byStatus.closed;
-  const waiting = metrics.byStatus.awaiting_human + metrics.byStatus.info_requested;
+  const withReviewer = metrics.byStatus.awaiting_human;
+  const withClaimant = metrics.byStatus.info_requested;
+  const claimsHint = `${open} open · ${withReviewer} with a reviewer${withClaimant > 0 ? ` · ${withClaimant} awaiting the claimant` : ""}`;
   return (
     <div className="kpi-grid" role="list" aria-label="Key metrics">
       <div role="listitem">
-        <KpiTile label="Claims" value={metrics.totalClaims} hint={`${open} open · ${waiting} with a person`} tone="accent" />
+        <KpiTile label="Claims" value={metrics.totalClaims} hint={claimsHint} tone="accent" />
       </div>
       <div role="listitem">
         <KpiTile
@@ -90,6 +92,9 @@ export default async function CommandCenterPage() {
   const isEmpty = metrics.totalClaims === 0;
   const urgent = queue[0];
   const urgentClock = urgent ? nextDeadline(urgent) : undefined;
+  // The queue holds claims a reviewer must decide and claims waiting on documents the reviewer asked for.
+  const awaitingInfo = queue.filter((c) => c.status === "info_requested").length;
+  const awaitingDecision = queue.length - awaitingInfo;
 
   const actions = (
     <>
@@ -137,9 +142,7 @@ export default async function CommandCenterPage() {
         <div className="callout callout-warning" role="status">
           <div className="row-between">
             <div>
-              <p className="callout-title">
-                {queue.length} claim{queue.length === 1 ? "" : "s"} waiting for a human decision
-              </p>
+              <p className="callout-title">{queueTitle(awaitingDecision, awaitingInfo)}</p>
               <p className="small">
                 Most urgent: <Link href={`/claims/${encodeURIComponent(urgent.id)}`} className="mono">{urgent.id}</Link> ({claimantName(urgent)})
                 {urgentClock && (
