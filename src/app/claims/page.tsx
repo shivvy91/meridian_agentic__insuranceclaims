@@ -31,7 +31,7 @@ function filterHref(status: ClaimStatus | undefined, q: string): string {
 }
 
 function SlaCell({ claim, now }: { claim: ClaimRecord; now: Date }) {
-  const clock = nextDeadline(claim);
+  const clock = nextDeadline(claim, now);
   if (!clock) {
     const breached = claim.compliance.clocks.some((c) => c.status === "breached");
     return breached ? <Badge tone="danger">Breach on file</Badge> : <span className="small muted">All clocks met</span>;

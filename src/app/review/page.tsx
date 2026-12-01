@@ -29,7 +29,7 @@ function routingReasons(claim: ClaimRecord): string[] {
 }
 
 function QueueRow({ claim, now }: { claim: ClaimRecord; now: Date }) {
-  const clock = nextDeadline(claim);
+  const clock = nextDeadline(claim, now);
   const grade = latestPreDecisionGrade(claim);
   const reasons = routingReasons(claim);
   const v = claim.verification;
@@ -103,11 +103,11 @@ function QueueRow({ claim, now }: { claim: ClaimRecord; now: Date }) {
 export default async function ReviewQueuePage() {
   const svc = getMeridian();
   const [waiting, cohort] = await Promise.all([svc.reviewQueue(), svc.cohortStatus()]);
-  const queue = sortByUrgency(waiting);
-  const clock = displayClock(new Date(), cohort, queue);
+  const clock = displayClock(new Date(), cohort, waiting);
+  const queue = sortByUrgency(waiting, (c) => nowForClaim(clock, c));
   const awaiting = queue.filter((c) => c.status === "awaiting_human").length;
   const infoRequested = queue.length - awaiting;
-  const tones = queue.map((c) => urgencyTone(nextDeadline(c)?.dueAt, nowForClaim(clock, c)));
+  const tones = queue.map((c) => urgencyTone(nextDeadline(c, nowForClaim(clock, c))?.dueAt, nowForClaim(clock, c)));
   const overdue = tones.filter((t) => t === "danger").length;
   const dueSoon = tones.filter((t) => t === "warning").length;
 

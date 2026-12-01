@@ -2,7 +2,7 @@
  * Pure view-model helpers shared by pages, components, and API messages (no I/O, no React).
  */
 import type { AgentDescriptor } from "@/core/agent";
-import { isExtended } from "@/core/regulatory";
+import { runningClocks } from "@/core/regulatory";
 import type { AgentId, ClaimRecord, ClaimStatus, ExecutionMode, GradeReport, IntegrationStatus, SlaClock } from "@/core/types";
 
 export const STATUS_LABELS: Record<ClaimStatus, string> = {
@@ -51,14 +51,14 @@ export function latestGrade(claim: ClaimRecord): GradeReport | undefined {
 }
 
 /**
- * The most urgent clock still running (open, or breached and not yet satisfied). An open §7A decision clock that a
- * timely §7B more-time notice extended is skipped: it cannot breach at its 21-day date, and the 45-day
- * status-letter cadence governs it instead (as in refreshClockStatuses and the compliance evaluation).
+ * The most urgent clock still running as of `asOf` (open, or breached and not yet satisfied). An open §7A decision
+ * clock that a timely §7B more-time notice extended is skipped while the extension holds: the 45-day status-letter
+ * cadence governs it instead. Once a status letter is missed the extension has lapsed and the clock counts from its
+ * own due date again (runningClocks; the compliance evaluation reports DECISION_OVERDUE). Pass the claim's display
+ * "now" (nowForClaim).
  */
-export function nextDeadline(claim: ClaimRecord): SlaClock | undefined {
-  return claim.compliance.clocks
-    .filter((c) => !c.satisfiedAt && (c.status === "breached" || (c.status === "open" && !isExtended(c))))
-    .sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0];
+export function nextDeadline(claim: ClaimRecord, asOf: Date): SlaClock | undefined {
+  return runningClocks(claim.compliance.clocks, asOf)[0];
 }
 
 export function lossType(claim: ClaimRecord): string | undefined {

@@ -23,6 +23,9 @@ const ROSTER = [
   { id: "crm-agent", name: "Salesforce FSC Agent" },
 ] as AgentDescriptor[];
 
+/** "Now" for the fixture's clocks: after its Dec 20 decision date, before its Jan 13 status letter. */
+const JAN_1 = new Date("2027-01-01T12:00:00.000Z");
+
 describe("claim view helpers", () => {
   it("prefers intake data over raw FNOL fields", () => {
     const claim = makeClaimFixture();
@@ -64,22 +67,34 @@ describe("claim view helpers", () => {
   });
 
   it("finds the most urgent running clock (ignores satisfied clocks)", () => {
-    expect(nextDeadline(makeClaimFixture())?.key).toBe("decision_21d");
+    expect(nextDeadline(makeClaimFixture(), JAN_1)?.key).toBe("decision_21d");
     const allMet = makeClaimFixture();
     allMet.compliance.clocks = allMet.compliance.clocks.map((c) => ({ ...c, status: "met" as const, satisfiedAt: c.dueAt }));
-    expect(nextDeadline(allMet)).toBeUndefined();
+    expect(nextDeadline(allMet, JAN_1)).toBeUndefined();
   });
 
   it("skips a §7A decision clock that a §7B more-time notice extended: the status-letter clock is next", () => {
     // Decision clock due Dec 20 (now past), extended by a notice on Dec 18; the §7B letter is due Jan 13.
     const extended = makeClaimFixture();
     extended.compliance.clocks = extended.compliance.clocks.map((c) => (c.key === "decision_21d" ? { ...c, extendedAt: "2026-12-18T12:00:00.000Z" } : c));
-    expect(nextDeadline(extended)?.key).toBe("status_45d");
-    expect(nextDeadline(extended)?.dueAt).toBe("2027-01-13T12:00:00.000Z");
+    expect(nextDeadline(extended, JAN_1)?.key).toBe("status_45d");
+    expect(nextDeadline(extended, JAN_1)?.dueAt).toBe("2027-01-13T12:00:00.000Z");
     // A breached decision clock still counts (as in the compliance evaluation), extended or not.
     const breached = makeClaimFixture();
     breached.compliance.clocks = breached.compliance.clocks.map((c) => (c.key === "decision_21d" ? { ...c, status: "breached" as const, extendedAt: "2026-12-18T12:00:00.000Z" } : c));
-    expect(nextDeadline(breached)?.key).toBe("decision_21d");
+    expect(nextDeadline(breached, JAN_1)?.key).toBe("decision_21d");
+  });
+
+  it("counts an extended decision clock again once a missed §7B status letter voided the extension", () => {
+    const extended = makeClaimFixture();
+    extended.compliance.clocks = extended.compliance.clocks.map((c) => (c.key === "decision_21d" ? { ...c, extendedAt: "2026-12-18T12:00:00.000Z" } : c));
+    // Jan 20: the cycle-1 letter due Jan 13 was never sent, so the Dec 20 decision date binds again and is the next deadline.
+    const lapsedOn = new Date("2027-01-20T12:00:00.000Z");
+    expect(nextDeadline(extended, lapsedOn)).toMatchObject({ key: "decision_21d", dueAt: "2026-12-20T12:00:00.000Z" });
+    // Sent on Jan 12 instead (on time), the extension holds: nothing else is running.
+    const kept = structuredClone(extended);
+    kept.compliance.clocks = kept.compliance.clocks.map((c) => (c.key === "status_45d" ? { ...c, status: "met" as const, satisfiedAt: "2027-01-12T12:00:00.000Z" } : c));
+    expect(nextDeadline(kept, lapsedOn)).toBeUndefined();
   });
 
   it("validates claim statuses", () => {

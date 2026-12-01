@@ -215,9 +215,48 @@ export function isExtended(clock: SlaClock): boolean {
 }
 
 /**
+ * §7B status cycles due before `by` that were not sent on time (never sent, or sent after their due date), lowest
+ * cycle first. A missed cycle voids a more-time extension of the §7A decision clock: its 21-day date binds again.
+ */
+export function missedStatusCycles(clocks: readonly SlaClock[], by: Date): SlaClock[] {
+  const t = (iso: ISODate) => new Date(iso).getTime();
+  return clocks
+    .filter((c) => c.key === "status_45d" && t(c.dueAt) < by.getTime() && (!c.satisfiedAt || t(c.satisfiedAt) > t(c.dueAt)))
+    .sort((a, b) => (a.cycle ?? 1) - (b.cycle ?? 1));
+}
+
+/**
+ * The missed status cycles that voided a decision clock's §7B extension, judged when the decision was made (the
+ * clock's satisfiedAt) or, while it is pending, as of `asOf`. Empty when the clock is not extended or the extension
+ * holds. Pure: the stored status does not show a lapse (satisfyClock marks an extended clock met), so the compliance
+ * evaluation (DECISION_OVERDUE / DECISION_LATE) and every display of the clock judge it with this.
+ */
+export function extensionLapse(clocks: readonly SlaClock[], clock: SlaClock, asOf: Date): SlaClock[] {
+  if (!isExtended(clock)) return [];
+  return missedStatusCycles(clocks, clock.satisfiedAt ? new Date(clock.satisfiedAt) : asOf);
+}
+
+/** True when `clock` is a decision clock extended by a timely §7B notice and no status letter has been missed since. */
+export function extensionHolds(clocks: readonly SlaClock[], clock: SlaClock, asOf: Date): boolean {
+  return isExtended(clock) && extensionLapse(clocks, clock, asOf).length === 0;
+}
+
+/**
+ * Clocks still running as of `asOf` (open, or breached and never satisfied), earliest due first: the deadlines a
+ * queue, a countdown or an SLA check works from. A decision clock whose §7B extension holds is left out (the
+ * status-letter cadence governs it); one whose extension lapsed counts again from its 21-day date.
+ */
+export function runningClocks(clocks: readonly SlaClock[], asOf: Date): SlaClock[] {
+  return clocks
+    .filter((c) => !c.satisfiedAt && (c.status === "breached" || (c.status === "open" && !extensionHolds(clocks, c, asOf))))
+    .sort((a, b) => a.dueAt.localeCompare(b.dueAt));
+}
+
+/**
  * Marks open clocks as breached when past due as of `asOf`. Returns keys that newly breached.
  * An extended decision clock (§7B notice sent within the 21 days) is not breached by its due date; the 45-day
- * status-letter cadence governs it instead.
+ * status-letter cadence governs it instead. Whether that extension later lapsed is judged by extensionLapse, not
+ * recorded here.
  */
 export function refreshClockStatuses(clocks: SlaClock[], asOf: Date): SlaClockKey[] {
   const newly: SlaClockKey[] = [];
@@ -232,7 +271,7 @@ export function refreshClockStatuses(clocks: SlaClock[], asOf: Date): SlaClockKe
 
 /**
  * Satisfies a clock at `at`: met if on/before due, breached (late) otherwise. An extended decision clock is
- * met — whether the extension held (status letters on schedule) is judged by the compliance evaluation.
+ * met — whether the extension held (status letters on schedule) is judged by extensionLapse.
  */
 export function satisfyClock(clocks: SlaClock[], key: SlaClockKey, at: ISODate): SlaClock | undefined {
   const c = clocks.find((x) => x.key === key && (x.status === "open" || x.status === "breached") && !x.satisfiedAt);

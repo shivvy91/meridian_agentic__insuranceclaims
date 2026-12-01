@@ -38,7 +38,7 @@ import { createLlmClient } from "./llm";
 import { computeMetrics } from "./metrics";
 import { ORCHESTRATOR_ACTOR, Orchestrator, currentStep, isStepDone } from "./orchestrator";
 import { createPolicyRepository } from "./policy-repo";
-import { MDL_902, isExtended, refreshClockStatuses } from "./regulatory";
+import { MDL_902, refreshClockStatuses, runningClocks } from "./regulatory";
 import type { MeridianService, SubmitOptions } from "./service";
 import { hydrateFromShowcase } from "./showcase";
 import type {
@@ -255,14 +255,13 @@ export function crmRecordRefs(crm: CrmLinks): { sobject: string; id: string }[] 
 }
 
 /**
- * Earliest due date among clocks still running (open, or breached and unsatisfied); used for queue urgency. An open
- * decision clock extended by a §7B more-time notice is skipped: the status-letter cadence governs it.
+ * Earliest due date among clocks still running as of `asOf` (open, or breached and unsatisfied); used for queue
+ * urgency. An open decision clock whose §7B extension holds is skipped (the status-letter cadence governs it); one
+ * whose extension lapsed with a missed status letter counts from its own due date again (runningClocks).
  */
-function nextDeadline(claim: ClaimRecord): number {
-  const due = claim.compliance.clocks
-    .filter((c) => !c.satisfiedAt && (c.status === "breached" || (c.status === "open" && !isExtended(c))))
-    .map((c) => new Date(c.dueAt).getTime());
-  return due.length > 0 ? Math.min(...due) : Number.POSITIVE_INFINITY;
+function nextDeadline(claim: ClaimRecord, asOf: Date): number {
+  const next = runningClocks(claim.compliance.clocks, asOf)[0];
+  return next ? new Date(next.dueAt).getTime() : Number.POSITIVE_INFINITY;
 }
 
 const newestFirst = <T>(key: (x: T) => string) => (a: T, b: T) => key(b).localeCompare(key(a));
@@ -478,7 +477,8 @@ class MeridianRuntime implements MeridianService {
   /** Claims waiting on a person, most urgent regulatory deadline first. */
   async reviewQueue(): Promise<ClaimRecord[]> {
     const waiting = (await this.claims.list()).filter((c) => c.status === "awaiting_human" || c.status === "info_requested");
-    return waiting.sort((a, b) => nextDeadline(a) - nextDeadline(b) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const asOf = this.now();
+    return waiting.sort((a, b) => nextDeadline(a, asOf) - nextDeadline(b, asOf) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   }
 
   /* Governance */

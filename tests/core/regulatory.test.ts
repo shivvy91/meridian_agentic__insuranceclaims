@@ -6,13 +6,18 @@ import {
   closeClock,
   describeDayCounting,
   extendDecisionClock,
+  extensionHolds,
+  extensionLapse,
   initComplianceState,
   makeClock,
   markProofOfLoss,
+  missedStatusCycles,
   profileForState,
+  rearmStatusClock,
   rebaseJurisdiction,
   refreshClockStatuses,
   regulatoryDueAt,
+  runningClocks,
   satisfyClock,
   statusLetterEffect,
 } from "@/core/regulatory";
@@ -140,5 +145,63 @@ describe("§7B extension of the decision clock", () => {
     // No decision clock: an ordinary status letter.
     const plain = initComplianceState({ notificationAt: T0.toISOString(), jurisdiction: "TX" });
     expect(statusLetterEffect(plain.clocks, at(43))).toMatchObject({ extendsDecision: false, satisfiesStatusCycle: true });
+  });
+});
+
+describe("a missed §7B status letter voids the extension (extensionLapse / extensionHolds / runningClocks)", () => {
+  /** Notified and proofs of loss on day 0 (decision due day 21), more-time notice on day 2; status cycle 1 due day 45. */
+  function extended() {
+    const state = initComplianceState({ notificationAt: T0.toISOString(), jurisdiction: "TX" });
+    markProofOfLoss(state, T0.toISOString());
+    extendDecisionClock(state.clocks, at(2));
+    satisfyClock(state.clocks, "ack_15d", at(1));
+    return { state, decision: clockOf(state, "decision_21d")! };
+  }
+
+  it("holds while every status letter due so far went out on time, and lapses once one is missed", () => {
+    const { state, decision } = extended();
+    expect(extensionHolds(state.clocks, decision, new Date(at(44)))).toBe(true);
+    expect(runningClocks(state.clocks, new Date(at(44))).map((c) => c.key)).toEqual(["status_45d"]);
+
+    // Day 47: the cycle-1 letter (due day 45) was never sent.
+    const lapse = extensionLapse(state.clocks, decision, new Date(at(47)));
+    expect(lapse.map((c) => c.cycle)).toEqual([1]);
+    expect(missedStatusCycles(state.clocks, new Date(at(47)))).toEqual(lapse);
+    expect(extensionHolds(state.clocks, decision, new Date(at(47)))).toBe(false);
+    // The decision clock runs again from its own 21-day date, ahead of the missed letter.
+    expect(runningClocks(state.clocks, new Date(at(47))).map((c) => c.key)).toEqual(["decision_21d", "status_45d"]);
+    // The stored status is unchanged: the lapse is judged, not recorded.
+    expect(decision.status).toBe("open");
+  });
+
+  it("a letter sent late also voids it; one sent on time keeps it to the next cycle", () => {
+    const late = extended();
+    rearmStatusClock(late.state, at(46));
+    expect(extensionLapse(late.state.clocks, late.decision, new Date(at(50))).map((c) => c.cycle)).toEqual([1]);
+
+    const onTime = extended();
+    rearmStatusClock(onTime.state, at(44));
+    expect(extensionHolds(onTime.state.clocks, onTime.decision, new Date(at(89)))).toBe(true);
+    expect(extensionLapse(onTime.state.clocks, onTime.decision, new Date(at(91))).map((c) => c.cycle)).toEqual([2]);
+  });
+
+  it("a decided clock is judged at its decision, not later", () => {
+    const decidedInTime = extended();
+    satisfyClock(decidedInTime.state.clocks, "decision_21d", at(40));
+    expect(extensionLapse(decidedInTime.state.clocks, decidedInTime.decision, new Date(at(60)))).toEqual([]);
+
+    const decidedAfterMiss = extended();
+    satisfyClock(decidedAfterMiss.state.clocks, "decision_21d", at(50));
+    expect(decidedAfterMiss.decision.status).toBe("met");
+    expect(extensionLapse(decidedAfterMiss.state.clocks, decidedAfterMiss.decision, new Date(at(50))).map((c) => c.cycle)).toEqual([1]);
+  });
+
+  it("an unextended clock has no extension to lapse", () => {
+    const state = initComplianceState({ notificationAt: T0.toISOString(), jurisdiction: "TX" });
+    markProofOfLoss(state, T0.toISOString());
+    const decision = clockOf(state, "decision_21d")!;
+    expect(extensionLapse(state.clocks, decision, new Date(at(60)))).toEqual([]);
+    expect(extensionHolds(state.clocks, decision, new Date(at(60)))).toBe(false);
+    expect(runningClocks(state.clocks, new Date(at(30))).map((c) => c.key)).toEqual(["ack_15d", "decision_21d", "status_45d"]);
   });
 });

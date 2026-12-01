@@ -21,7 +21,7 @@ import { getDatabase } from "@/core/db";
 import { ConflictError, ValidationError } from "@/core/errors";
 import type { DeployClient, Integrations } from "@/core/integrations";
 import { createLedger } from "@/core/ledger";
-import { extendDecisionClock, initComplianceState, markProofOfLoss, refreshClockStatuses, satisfyClock } from "@/core/regulatory";
+import { extendDecisionClock, initComplianceState, markProofOfLoss, rearmStatusClock, refreshClockStatuses, satisfyClock } from "@/core/regulatory";
 import type { AuditEvent, ClaimRecord, ExecutionMode, OpsReport } from "@/core/types";
 import { createMockDeployClient } from "@/integrations/vercel";
 
@@ -192,6 +192,29 @@ describe("runOpsCheck", () => {
     expect(both.status).toBe("warn");
     expect(both.detail).toMatch(/^1 clock past due on 1 open claim: CLM-2026-000031 decision_21d \(NAIC MDL-902 §7A\) due \d{4}-\d{2}-\d{2}, 7 days overdue/);
     expect(both.detail).not.toContain("CLM-2026-000030");
+  });
+
+  it("counts the extended decision clock as past due again once a missed §7B status letter voided the extension", async () => {
+    // Notified 50 days ago; proofs of loss 28 days ago (decision due 7 days ago), extended 26 days ago; the cycle-1 status
+    // letter fell due 5 days ago.
+    const extendedThenLetter = (id: string, letterDaysAgo?: number) => {
+      const compliance = initComplianceState({ notificationAt: ago(50 * DAY), jurisdiction: "TX" });
+      satisfyClock(compliance.clocks, "ack_15d", ago(49 * DAY));
+      markProofOfLoss(compliance, ago(28 * DAY));
+      expect(extendDecisionClock(compliance.clocks, ago(26 * DAY))).toBeDefined();
+      if (letterDaysAgo !== undefined) expect(rearmStatusClock(compliance, ago(letterDaysAgo * DAY))).toBeDefined();
+      return claim(id, { compliance });
+    };
+    const lapsed = extendedThenLetter("CLM-2026-000040");
+    const sla = byName(await runOpsCheck(makeDeps({ claims: [lapsed] })), CHECK_NAMES.sla);
+    expect(sla.status).toBe("warn");
+    expect(sla.detail).toMatch(/^2 clocks past due on 1 open claim: /);
+    expect(sla.detail).toMatch(/CLM-2026-000040 decision_21d \(NAIC MDL-902 §7A\) due \d{4}-\d{2}-\d{2}, 7 days overdue, its §7B extension lapsed/);
+    expect(sla.detail).toMatch(/CLM-2026-000040 status_45d \(NAIC MDL-902 §7B\) due \d{4}-\d{2}-\d{2}, 5 days overdue/);
+
+    // The letter went out on time (6 days ago): the extension holds and nothing is past due.
+    const kept = extendedThenLetter("CLM-2026-000041", 6);
+    expect(byName(await runOpsCheck(makeDeps({ claims: [kept] })), CHECK_NAMES.sla)).toMatchObject({ status: "pass" });
   });
 
   it("passes the SLA check when nothing is overdue and mentions clocks due soon", async () => {

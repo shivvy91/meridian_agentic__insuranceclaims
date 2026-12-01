@@ -2,7 +2,7 @@
  * Pure view-model helpers for the claim file, review queue and governance pages (no React, no I/O).
  * Builds on the shared helpers in @/lib/claims-view; nothing here mutates a claim.
  */
-import { isExtended } from "@/core/regulatory";
+import { extensionHolds, extensionLapse } from "@/core/regulatory";
 import type { ClaimRecord, ClaimStatus, GradeReport, SlaClock, StepId, StepState } from "@/core/types";
 import { claimAmountCents, nextDeadline } from "@/lib/claims-view";
 
@@ -24,10 +24,14 @@ export function currentStepId(steps: readonly StepState[]): StepId | undefined {
   return steps.find((s) => s.status !== "completed" && s.status !== "skipped")?.id;
 }
 
-/** Most urgent regulatory deadline first; claims without a running clock last; stable by age then id. */
-export function sortByUrgency(claims: readonly ClaimRecord[]): ClaimRecord[] {
+/**
+ * Most urgent regulatory deadline first; claims without a running clock last; stable by age then id. `asOf` is the
+ * "now" each claim's deadlines are judged at (a §7B extension can lapse with time): one instant, or one per claim.
+ */
+export function sortByUrgency(claims: readonly ClaimRecord[], asOf: Date | ((claim: ClaimRecord) => Date)): ClaimRecord[] {
+  const nowFor = typeof asOf === "function" ? asOf : () => asOf;
   const due = (c: ClaimRecord) => {
-    const clock = nextDeadline(c);
+    const clock = nextDeadline(c, nowFor(c));
     return clock ? new Date(clock.dueAt).getTime() : Number.POSITIVE_INFINITY;
   };
   return [...claims].sort((a, b) => due(a) - due(b) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
@@ -47,15 +51,32 @@ export function urgencyTone(dueAt: string | undefined, now: Date): UrgencyTone {
 }
 
 /**
- * Tone for a clock's current state: met → success, breached → danger, open → by urgency. An open decision clock
- * extended by a §7B more-time notice is info: its 21-day date no longer binds; the status-letter clocks carry the urgency.
+ * Tone for a clock's current state: met → success, breached → danger, open → by urgency. An open decision clock whose
+ * §7B extension holds is info: its 21-day date no longer binds; the status-letter clocks carry the urgency. A lapsed
+ * extension (a status letter missed) no longer shields it: open, it is toned by its due date again; decided after that
+ * date, it is danger although its stored status is met. `clocks` are all the claim's clocks (the status letters decide).
  */
-export function clockTone(clock: SlaClock, now: Date): UrgencyTone | "success" {
-  if (clock.status === "met") return "success";
+export function clockTone(clock: SlaClock, now: Date, clocks: readonly SlaClock[]): UrgencyTone | "success" {
+  if (clock.status === "met") return decidedAfterLapse(clock, clocks) ? "danger" : "success";
   if (clock.status === "breached") return "danger";
   if (clock.status === "not_applicable") return "neutral";
-  if (isExtended(clock)) return "info";
+  if (extensionHolds(clocks, clock, now)) return "info";
   return urgencyTone(clock.dueAt, now);
+}
+
+/**
+ * A decision clock satisfied after its due date under a §7B extension that had lapsed by the decision (a status letter
+ * missed): the decision was late, as the compliance evaluation reports (DECISION_LATE), though the clock is stored met.
+ */
+export function decidedAfterLapse(clock: SlaClock, clocks: readonly SlaClock[]): boolean {
+  if (!clock.satisfiedAt || Date.parse(clock.satisfiedAt) <= Date.parse(clock.dueAt)) return false;
+  return extensionLapse(clocks, clock, new Date(clock.satisfiedAt)).length > 0;
+}
+
+/** "cycle 1" / "cycles 1 and 2": the missed §7B status letters a lapsed extension names. */
+export function missedCyclesLabel(cycles: readonly SlaClock[]): string {
+  const n = cycles.map((c) => c.cycle ?? 1);
+  return n.length <= 1 ? `cycle ${n[0] ?? 1}` : `cycles ${n.slice(0, -1).join(", ")} and ${n.at(-1)}`;
 }
 
 export interface PayoutBreakdown {

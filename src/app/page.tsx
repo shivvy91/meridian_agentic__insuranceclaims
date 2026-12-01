@@ -91,7 +91,7 @@ export default async function CommandCenterPage() {
   const agents = meridian.agents();
   const isEmpty = metrics.totalClaims === 0;
   const urgent = queue[0];
-  const urgentClock = urgent ? nextDeadline(urgent) : undefined;
+  const urgentClock = urgent ? nextDeadline(urgent, nowForClaim(clock, urgent)) : undefined;
   // The queue holds claims a reviewer must decide and claims waiting on documents the reviewer asked for.
   const awaitingInfo = queue.filter((c) => c.status === "info_requested").length;
   const awaitingDecision = queue.length - awaitingInfo;

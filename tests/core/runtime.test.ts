@@ -223,6 +223,25 @@ describe("claims lifecycle", () => {
     expect((await meridian.reviewQueue()).map((c) => c.id)).toEqual([theft.id, water.id]);
   });
 
+  it("ranks it by the 21-day date again once a missed §7B status letter voided the extension", async () => {
+    const dir = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "meridian-lapsed-"));
+    const { meridian, submit, travel } = service({ dataDir: dir });
+    const water = await submit("water-damage-home");
+    const theft = await submit("suspicious-theft");
+    const { getDatabase } = await import("@/core/db");
+    const at = (days: number) => new Date(T0.getTime() + days * DAY).toISOString();
+    const clock = (key: SlaClock["key"], dueDays: number, extra: Partial<SlaClock> = {}): SlaClock => ({ key, label: key, regulatoryRef: "NAIC MDL-902", startedAt: at(0), dueAt: at(dueDays), status: "open", ...extra });
+    const store = (claim: ClaimRecord, clocks: SlaClock[]) => getDatabase(dir).collection<ClaimRecord>("claims").upsert({ ...claim, compliance: { ...claim.compliance, clocks } });
+    // Water's decision clock (due day 5) was extended on day 1; its cycle-1 status letter is due on day 45 and never sent.
+    await store(water, [clock("decision_21d", 5, { extendedAt: at(1) }), clock("status_45d", 45, { cycle: 1 })]);
+    await store(theft, [clock("decision_21d", 20), clock("status_45d", 45, { cycle: 1 })]);
+    travel(10);
+    expect((await meridian.reviewQueue()).map((c) => c.id)).toEqual([theft.id, water.id]);
+    // Day 46: the letter was missed, the extension lapsed, and water's day-5 decision date is the most urgent deadline.
+    travel(46);
+    expect((await meridian.reviewQueue()).map((c) => c.id)).toEqual([water.id, theft.id]);
+  });
+
   it("recordHumanReview applies HITL semantics and resumes the run", async () => {
     const { meridian, submit } = service();
     await expect(meridian.recordHumanReview("CLM-2026-404404", { reviewer: "a", decision: "approve" })).rejects.toBeInstanceOf(NotFoundError);

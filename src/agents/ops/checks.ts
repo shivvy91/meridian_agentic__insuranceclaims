@@ -15,7 +15,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AppConfig } from "@/core/config";
 import type { Integrations } from "@/core/integrations";
-import { isExtended } from "@/core/regulatory";
+import { extensionLapse, runningClocks } from "@/core/regulatory";
 import type { ClaimRecord, DeploymentRecord, ExecutionMode, LedgerVerification, OpsReport } from "@/core/types";
 import { parseGitRepo } from "@/integrations/vercel/live";
 
@@ -264,17 +264,14 @@ export function llmCheck(config: AppConfig, env: OpsEnv): OpsCheck {
 /**
  * Open MDL-902 clocks past due as of `asOf`. Evaluated against `dueAt` rather than the stored status so a
  * time-travel SLA sweep (which marks future-dated breaches) does not pollute the real-time picture. An open
- * decision clock extended by a §7B more-time notice is not counted: the 45-day status-letter cadence governs it.
+ * decision clock whose §7B extension holds is not counted: the 45-day status-letter cadence governs it. Once a status
+ * letter is missed the extension has lapsed and the decision clock counts from its own due date again (runningClocks).
  */
 export function slaBacklogCheck(claims: ClaimRecord[], asOf: Date): OpsCheck {
   const name = CHECK_NAMES.sla;
   const now = asOf.getTime();
   const open = claims.filter((c) => c.status !== "closed");
-  const running = open.flatMap((c) =>
-    c.compliance.clocks
-      .filter((k) => !k.satisfiedAt && (k.status === "breached" || (k.status === "open" && !isExtended(k))))
-      .map((k) => ({ claim: c, clock: k, due: Date.parse(k.dueAt) })),
-  );
+  const running = open.flatMap((c) => runningClocks(c.compliance.clocks, asOf).map((k) => ({ claim: c, clock: k, due: Date.parse(k.dueAt) })));
   const overdue = running.filter((r) => r.due < now).sort((a, b) => a.due - b.due);
   const dueSoon = running.filter((r) => r.due >= now && r.due - now <= DUE_SOON_DAYS * DAY_MS);
 
@@ -288,7 +285,8 @@ export function slaBacklogCheck(claims: ClaimRecord[], asOf: Date): OpsCheck {
   const claimCount = new Set(overdue.map((r) => r.claim.id)).size;
   const items = overdue.map((r) => {
     const days = Math.max(1, Math.ceil((now - r.due) / DAY_MS));
-    return `${r.claim.id} ${r.clock.key} (${r.clock.regulatoryRef}) due ${r.clock.dueAt.slice(0, 10)}, ${plural(days, "day")} overdue`;
+    const lapsed = extensionLapse(r.claim.compliance.clocks, r.clock, asOf).length > 0 ? ", its §7B extension lapsed" : "";
+    return `${r.claim.id} ${r.clock.key} (${r.clock.regulatoryRef}) due ${r.clock.dueAt.slice(0, 10)}, ${plural(days, "day")} overdue${lapsed}`;
   });
   return {
     name,
