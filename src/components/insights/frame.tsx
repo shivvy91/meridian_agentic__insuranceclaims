@@ -111,9 +111,9 @@ export function SyntheticBanner(props: { cohort: CohortStatus; liveClaims?: numb
           </Fact>
         )}
         {routing && (
-          <Fact label="Routing forced while seeding">
+          <Fact label="Operator routing while seeding">
             {routing.mode === "risk_based" ? "risk-based" : "always human"}, limit {usd.format(routing.autoApproveLimitCents / 100)}, grade at least {routing.minGradeScore}, fraud score at
-            most {routing.maxFraudScore}
+            most {routing.maxFraudScore}; where the Process Charter in force sets a stricter threshold, the charter&apos;s applies
           </Fact>
         )}
         {crossClaim !== undefined && <Fact label="Duplicate / split-claim indicators">{crossClaim} across cohort claims (five synthetic policies are shared by every claimant)</Fact>}

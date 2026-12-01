@@ -612,6 +612,15 @@ describe("resolveAmendment", () => {
     expect((await getActiveCharter(db)).version).toBe("1.2.0");
   });
 
+  it("words a governed minimum-grade control with the product noun and its article", async () => {
+    const db = freshDb();
+    const ledger = createLedger(db);
+    await seedProposal(db, { kind: "adjust_threshold", key: "routing.minGradeScore", from: 85, to: 90 });
+    await resolveAmendment(db, ledger, "AMD-TEST-001", "accepted", "governance.chen", NOW);
+    const control = (await getActiveCharter(db)).nodes.flatMap((n) => n.controls).find((c) => c.id === "CTRL-THRESHOLD-MIN-GRADE");
+    expect(control?.description).toBe("Governed threshold: an Assayer grade below 90 routes to human review (previously 85).");
+  });
+
   it("rejecting leaves the charter untouched", async () => {
     const db = freshDb();
     const ledger = createLedger(db);

@@ -1,6 +1,7 @@
 /**
- * Conformance heatmap across every claim: per step, how often it executed, how many deviations were
- * pinned to it, and its average duration against the step's target — tinted so hot spots stand out.
+ * Conformance heatmap across every claim: per step, how often it was attempted (skipped runs and claims still
+ * waiting at the gate included), how many deviations were pinned to it, and its average duration against the
+ * step's target — tinted so hot spots stand out.
  */
 import type { ProcessCharter, StepId } from "@/core/types";
 import { EmptyState } from "@/components/ui";
@@ -12,6 +13,7 @@ export interface ConformanceRow {
   step: StepId;
   deviations: number;
   avgDurationMins: number | null;
+  /** Handler attempts (aggregateConformance), not completions: /insights/dwell counts completions. */
   executions: number;
 }
 
@@ -31,13 +33,13 @@ export function ConformanceHeatmap({ rows, charter, claimCount }: { rows: Confor
             <tr>
               <th scope="col">Step</th>
               <th scope="col" className="num">
-                Executions
+                Attempts
               </th>
               <th scope="col" className="num">
                 Deviations
               </th>
               <th scope="col" className="num">
-                Per execution
+                Per attempt
               </th>
               <th scope="col" className="num">
                 Avg duration

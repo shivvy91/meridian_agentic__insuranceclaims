@@ -6,13 +6,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { REGULATORY_PROFILES, clockCounting, formatRegulatoryDays } from "@/core/regulatory";
+import { formatCents } from "@/lib/format";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined, refresh: () => undefined, replace: () => undefined }) }));
 
 async function renderPage(): Promise<string> {
-  const Page = (await import("@/app/regulatory/page")).default as () => ReactElement;
+  const Page = (await import("@/app/regulatory/page")).default as () => Promise<ReactElement>;
   // Collapse whitespace and decode the entities React emits so assertions read like the page.
-  return renderToStaticMarkup(Page())
+  return renderToStaticMarkup(await Page())
     .replace(/&#x27;|&apos;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ");
@@ -50,6 +51,30 @@ describe("Regulatory page", () => {
     expect(html).toContain(">15 business days<");
     expect(html).toContain(">21 days<");
     expect(html).toContain(">21 business days<");
+  });
+
+  // Runs last in this file: it accepts an amendment into the shared test store.
+  it("states the straight-through limit in force, naming the charter version and the operator setting it overrides", async () => {
+    const { getMeridian } = await import("@/core/runtime");
+    const svc = getMeridian();
+    const before = await svc.routingInForce();
+    expect(before.effective.autoApproveLimitCents).toBe(before.operator.autoApproveLimitCents);
+    let html = await renderPage();
+    expect(html).toContain(`payout ≤ ${formatCents(before.operator.autoApproveLimitCents)}, pre-decision grade ≥ ${before.operator.minGradeScore},`);
+    expect(html).not.toContain("operator setting");
+
+    const tighter = before.operator.autoApproveLimitCents / 2;
+    const amendment = await svc.proposeThresholdAmendment({ key: "routing.autoApproveLimitCents", to: tighter, proposedBy: "analyst.a" });
+    await svc.resolveAmendment(amendment.id, "accepted", "governance.lead");
+    const after = await svc.routingInForce();
+    expect(after.effective.autoApproveLimitCents).toBe(tighter);
+    expect(after.charterVersion).toBe("1.1.0");
+
+    html = await renderPage();
+    expect(html).toContain(
+      `payout ≤ ${formatCents(tighter)} (Process Charter v1.1.0; operator setting ${formatCents(before.operator.autoApproveLimitCents)} — the stricter applies), pre-decision grade ≥ ${after.effective.minGradeScore},`,
+    );
+    expect(html).not.toContain(`payout ≤ ${formatCents(before.operator.autoApproveLimitCents)}`);
   });
 });
 

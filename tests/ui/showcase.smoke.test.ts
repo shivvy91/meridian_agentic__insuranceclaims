@@ -158,4 +158,27 @@ describe("pages over a hydrated showcase store", () => {
     expect(await render(() => import("@/app/audit/page"))).toContain("Intact");
     expect(await render(() => import("@/app/ai-ops/page"))).toBeTruthy();
   });
+
+  it("the governance pages state the routing in force and say what their counts are", async () => {
+    const { getMeridian } = await import("@/core/runtime");
+    const { formatCents } = await import("@/lib/format");
+    // The cohort's day-14 amendment tightens the straight-through limit below the operator setting.
+    const { operator, effective, charterVersion } = await getMeridian().routingInForce();
+    expect(effective.autoApproveLimitCents).toBeLessThan(operator.autoApproveLimitCents);
+    const regulatory = (await render(() => import("@/app/regulatory/page"))).replace(/\s+/g, " ");
+    expect(regulatory).toContain(
+      `payout ≤ ${formatCents(effective.autoApproveLimitCents)} (Process Charter v${charterVersion}; operator setting ${formatCents(operator.autoApproveLimitCents)} — the stricter applies)`,
+    );
+    expect(regulatory).not.toContain(`payout ≤ ${formatCents(operator.autoApproveLimitCents)}`);
+
+    // The heatmap counts handler attempts; "Executions" (completions) is the Dwell & Rework column.
+    const charter = await render(() => import("@/app/charter/page"));
+    expect(charter).toContain(">Attempts<");
+    expect(charter).toContain(">Per attempt<");
+    expect(charter).not.toContain("Executions");
+
+    const banner = await render(() => import("@/app/insights/page"));
+    expect(banner).toContain("Operator routing while seeding");
+    expect(banner).toContain("the charter&#x27;s applies");
+  });
 });

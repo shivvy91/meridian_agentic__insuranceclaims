@@ -457,6 +457,9 @@ describe("proving-run prediction", () => {
     expect(cmp.caveats).toContain(CAVEAT_SYNTHETIC);
     expect(CAVEAT_SYNTHETIC).toContain("wave B repeats wave A inputs");
     expect(CAVEAT_CLAIM_MIX).toContain("claim mix");
+    // Stated as a possibility: in the synthetic cohort wave B repeats wave A's inputs, so the mix does not differ there.
+    expect(CAVEAT_CLAIM_MIX).toContain("can differ in claim mix");
+    expect(CAVEAT_CLAIM_MIX).not.toMatch(/cohorts differ in claim mix/);
     expect(cmp.caveats.at(-1)).toBe(CAVEAT_NO_TEST);
     expect(cmp.caveats.some((c) => c.startsWith("Proving run PRV-001 replayed routing"))).toBe(true);
   });

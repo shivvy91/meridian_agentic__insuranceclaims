@@ -92,7 +92,7 @@ export default async function AssayerPage() {
         <NodeDetails charter={charter} order={STEP_ORDER} agentNames={agentNames} />
       </section>
 
-      <Card id="conformance" title="Conformance heatmap" subtitle="Executions, deviations and cycle time per step across every claim">
+      <Card id="conformance" title="Conformance heatmap" subtitle="Attempts (including skipped steps and claims still at the gate), deviations and cycle time per step across every claim">
         <ConformanceHeatmap rows={conformance} charter={charter} claimCount={claims.length} />
       </Card>
 

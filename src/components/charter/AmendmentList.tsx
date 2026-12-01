@@ -155,7 +155,7 @@ export function AmendmentList({
   if (proposals.length === 0) {
     return (
       <EmptyState title="No charter amendments">
-        When a reviewer overrides the agents (a different decision, or a payout more than 5% off), the assayer proposes a change to the Process Charter here. A what-if filed from
+        When a reviewer overrides the agents (a different decision, or a payout more than 5% off), the Assayer proposes a change to the Process Charter here. A what-if filed from
         Process Insights, or a finding filed from the Sourcebook, appears here as well.
       </EmptyState>
     );

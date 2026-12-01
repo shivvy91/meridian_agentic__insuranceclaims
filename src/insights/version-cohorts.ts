@@ -246,7 +246,7 @@ function latestRunFor(runs: readonly ProvingRun[], amendment: Pick<CharterAmendm
 /* ───────────────────────────── The comparison ───────────────────────────── */
 
 export const CAVEAT_CLAIM_MIX =
-  "Before and after are different claims. The two cohorts differ in claim mix (loss types, amounts, channels), so a difference between them is not the effect of the charter change alone.";
+  "Before and after are different claims. The two cohorts can differ in claim mix (loss types, amounts, channels), so a difference between them need not be the effect of the charter change alone.";
 export const CAVEAT_SYNTHETIC =
   "Synthetic cohort: wave B repeats wave A inputs, so a match between the proving-run prediction and the observed change is expected by construction. It shows the measurement working; it is not evidence about real claims.";
 export const CAVEAT_COHORT_KEY =

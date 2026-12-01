@@ -1,7 +1,10 @@
+// Import the runtime first: it loads the agent registry, which must be the root of the agent import
+// graph (see src/core/runtime.ts) before anything else from that graph is evaluated.
+import { getMeridian } from "@/core/runtime";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge, Card, PageHeader } from "@/components/ui";
-import { loadConfig } from "@/core/config";
+import type { RoutingPolicy } from "@/core/types";
 import { MDL_902, NAIC_MODEL_PROFILE, REGULATORY_PROFILES, clockCounting, describeDayCounting, formatRegulatoryDays, type RegulatoryProfile } from "@/core/regulatory";
 import { formatCents } from "@/lib/format";
 
@@ -23,7 +26,19 @@ function stateCountingSummary(): string {
     .join("; ");
 }
 
-function controlRows(routing: ReturnType<typeof loadConfig>["routing"]): ControlRow[] {
+/** Routing as the review gate enforces it: the stricter of the operator setting and the Process Charter in force. */
+interface RoutingInForce {
+  operator: RoutingPolicy;
+  effective: RoutingPolicy;
+  charterVersion: string;
+}
+
+function controlRows({ operator, effective, charterVersion }: RoutingInForce): ControlRow[] {
+  // A limit the charter tightened is printed as enforced, with where it comes from and the operator value it overrides.
+  const limit = (key: "autoApproveLimitCents" | "minGradeScore" | "maxFraudScore", format: (n: number) => string = String): string =>
+    effective[key] === operator[key]
+      ? format(effective[key])
+      : `${format(effective[key])} (Process Charter v${charterVersion}; operator setting ${format(operator[key])} — the stricter applies)`;
   return [
     {
       requirement: "Days are calendar days",
@@ -91,7 +106,7 @@ function controlRows(routing: ReturnType<typeof loadConfig>["routing"]): Control
     {
       requirement: "Four-eyes on high-value or risk-flagged claims",
       section: "Internal control (Process Charter)",
-      enforcement: `Straight-through processing only when verification recommends approval, payout ≤ ${formatCents(routing.autoApproveLimitCents)}, pre-decision grade ≥ ${routing.minGradeScore}, fraud score ≤ ${routing.maxFraudScore}, no critical deviations, and no missing information; otherwise a person decides. The review gate re-checks these limits independently of the Assayer's routing. At close, an approval while the policy was not in force fails the attestation unless the reviewer documented a coverage override (reason code and notes), and other critical Assayer deviations are carried onto the claim file as warnings.`,
+      enforcement: `Straight-through processing only when verification recommends approval, payout ≤ ${limit("autoApproveLimitCents", formatCents)}, pre-decision grade ≥ ${limit("minGradeScore")}, fraud score ≤ ${limit("maxFraudScore")}, no critical deviations, and no missing information; otherwise a person decides. The review gate re-checks these limits independently of the Assayer's routing. At close, an approval while the policy was not in force fails the attestation unless the reviewer documented a coverage override (reason code and notes), and other critical Assayer deviations are carried onto the claim file as warnings.`,
       where: [{ label: "Process Charter", href: "/charter" }],
       status: "internal",
     },
@@ -115,9 +130,8 @@ function statesLabel(p: RegulatoryProfile): string {
   return p.states === "*" ? "Default (all other states)" : p.states.join(", ");
 }
 
-export default function RegulatoryPage() {
-  const routing = loadConfig().routing;
-  const rows = controlRows(routing);
+export default async function RegulatoryPage() {
+  const rows = controlRows(await getMeridian().routingInForce());
   const sources = [...new Map(REGULATORY_PROFILES.map((p) => [p.source, p.label])).entries()];
 
   return (

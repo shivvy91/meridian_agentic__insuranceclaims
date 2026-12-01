@@ -310,7 +310,7 @@ const THRESHOLD_CONTROLS: Record<ThresholdKey, { id: string; kind: CharterContro
   "routing.minGradeScore": {
     id: "CTRL-THRESHOLD-MIN-GRADE",
     kind: "precondition",
-    describe: (to, from) => `Governed threshold: a assayer grade below ${to} routes to human review (previously ${from}).`,
+    describe: (to, from) => `Governed threshold: an Assayer grade below ${to} routes to human review (previously ${from}).`,
   },
   "routing.maxFraudScore": {
     id: "CTRL-THRESHOLD-MAX-FRAUD-SCORE",
