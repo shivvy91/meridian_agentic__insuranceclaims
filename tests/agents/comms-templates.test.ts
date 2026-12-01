@@ -276,6 +276,19 @@ describe("info_request (§6D, §7B)", () => {
     const fallback = buildLetter("info_request", ctxFor(claimFor("incomplete-renters", { intake: { missingInformation: ["Photos of the damage"] } })));
     expect(flat(fallback.text)).toContain("Photos of the damage Why we need it: Photos show us the extent of the damage.");
   });
+
+  it("asks for the sworn proof of loss it lists even when one is already on file, and never says no action is needed", () => {
+    const onFile = claimFor("incomplete-renters", { verification: { proofOfLossComplete: true } });
+    const asked = flat(buildLetter("info_request", ctxFor(onFile, { infoRequested: ["A signed, sworn proof of loss", "Photos of the damage"] })).text);
+    expect(asked).toContain("FORMS");
+    expect(asked).toContain("Complete, sign and return it.");
+    expect(asked).not.toContain("no action needed");
+
+    // Not asked for, and on file: no Forms section at all.
+    const notAsked = flat(buildLetter("info_request", ctxFor(onFile, { infoRequested: ["Photos of the damage"] })).text);
+    expect(notAsked).not.toContain("FORMS");
+    expect(notAsked).not.toContain("no action needed");
+  });
 });
 
 describe("status_update (§7B)", () => {

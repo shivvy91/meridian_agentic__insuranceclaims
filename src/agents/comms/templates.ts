@@ -182,12 +182,17 @@ function outstandingRequest(claim: ClaimRecord): string[] {
   return claim.status === "info_requested" && last ? (last.infoRequested ?? []) : [];
 }
 
-function formsBlock(c: LetterContext): Block[] {
+/**
+ * The forms a claimant may need. `proofOfLossRequested`: this letter asks for a sworn proof of loss, so the form is
+ * listed as wanted even when one is already on file (a request for a new or corrected one must not also say "no action
+ * needed").
+ */
+function formsBlock(c: LetterContext, proofOfLossRequested = false): Block[] {
   const { claim, insurer } = c;
   const profile = profileOf(claim);
   const decisionDays = decisionDaysText(profile);
   const items: ListItem[] = [
-    proofOfLossOnFile(claim)
+    proofOfLossOnFile(claim) && !proofOfLossRequested
       ? { text: "Proof of Loss (sworn statement of your claim)", detail: "We have your signed proof of loss on file. Thank you — no action needed." }
       : { text: "Proof of Loss (sworn statement of your claim)", detail: `Complete, sign and return it. Once we have it, we will give you our decision in writing within ${decisionDays}.` },
   ];
@@ -328,8 +333,8 @@ function infoRequestDoc(c: LetterContext): LetterDoc {
     },
     { heading: "How to send it", blocks: [{ type: "paragraph", text: sendInstructions(c) }] },
   ];
-  const needsProofOfLoss = !proofOfLossOnFile(claim) || items.some((i) => /proof of loss/i.test(i.text));
-  if (needsProofOfLoss) sections.push({ heading: "Forms", blocks: formsBlock(c) });
+  const proofOfLossRequested = items.some((i) => /proof of loss/i.test(i.text));
+  if (!proofOfLossOnFile(claim) || proofOfLossRequested) sections.push({ heading: "Forms", blocks: formsBlock(c, proofOfLossRequested) });
   sections.push({
     heading: "What happens next",
     blocks: [
