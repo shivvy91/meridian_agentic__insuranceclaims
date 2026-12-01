@@ -110,6 +110,16 @@ function proofOfLossOnFile(claim: ClaimRecord): boolean {
   );
 }
 
+/** When the proof of loss on file was received: the §7A clock's record, else the notice of loss it came with. */
+function proofOfLossReceivedOn(claim: ClaimRecord): ISODate {
+  return claim.compliance.proofOfLossReceivedAt ?? claim.submission.receivedAt;
+}
+
+/** The claimant is not the named insured: the policy's proof-of-loss condition is the insured's duty, not theirs. */
+function isThirdParty(claim: ClaimRecord): boolean {
+  return claim.intake?.claimant.role === "third_party";
+}
+
 function capitalize(s: string): string {
   return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
@@ -154,26 +164,45 @@ function formsUrl(insurer: InsurerProfile): string {
   return `${insurer.website.replace(/\/+$/, "")}/claims/forms`;
 }
 
+/** What a request's reason may depend on besides the item itself. */
+export interface RequestContext {
+  /** The claim's normalized loss type: receipts prove ownership on a theft, and the amount on anything else. */
+  lossType?: string;
+  /** A proof of loss is already on file, so one listed again is a request for a new or corrected one. */
+  proofOfLossOnFile?: boolean;
+}
+
+function requestContext(claim: ClaimRecord): RequestContext {
+  return { lossType: claim.intake?.lossType, proofOfLossOnFile: proofOfLossOnFile(claim) };
+}
+
 /** Plain-language reason each kind of request matters (claimants respond faster when they know why). */
-export function whyNeeded(item: string, profile: RegulatoryProfile): string {
+export function whyNeeded(item: string, profile: RegulatoryProfile, context: RequestContext = {}): string {
   const t = item.toLowerCase();
   const decisionDays = decisionDaysText(profile);
-  if (/proof of loss/.test(t)) return `Your signed proof of loss is your formal statement of the claim. Once we have it, we will give you our decision in writing within ${decisionDays}.`;
+  if (/proof of loss/.test(t)) {
+    // With one on file the §7A clock already runs from its receipt (or was extended), so no fresh 21 days are promised.
+    return context.proofOfLossOnFile
+      ? "Your signed proof of loss is your formal statement of the claim. We need a new or corrected one to finish reviewing your claim."
+      : `Your signed proof of loss is your formal statement of the claim. Once we have it, we will give you our decision in writing within ${decisionDays}.`;
+  }
   if (/police/.test(t)) return "A police report lets us confirm the details of a theft or vandalism loss.";
-  if (/receipt|ownership|serial|appraisal|purchase/.test(t)) return "This lets us confirm that you owned the items and what they were worth.";
+  if (/how the (accident|damage|loss) happened/.test(t)) return "Our insured's liability coverage pays for damage our insured is legally responsible for, so we need to understand how it happened.";
+  // Receipts and purchase records prove ownership only of stolen property; on any other loss they support the amount.
+  if (/ownership|serial|appraisal/.test(t) || (context.lossType === "theft" && /receipt|purchase/.test(t))) return "This lets us confirm that you owned the items and what they were worth.";
   if (/\bdate\b|\btime\b|\bwhen\b/.test(t)) return "This lets us confirm your policy was in force when the loss happened.";
   if (/policy/.test(t)) return "This lets us confirm which policy covers the loss.";
+  if (/estimate|invoice|amount|cost|receipt|purchase/.test(t)) return "This lets us confirm the cost to repair or replace what was damaged.";
   if (/photo|picture/.test(t)) return "Photos show us the extent of the damage.";
-  if (/estimate|invoice|amount|cost/.test(t)) return "This lets us confirm the cost to repair or replace what was damaged.";
   if (/phone|email|contact/.test(t)) return "This lets us reach you quickly about your claim.";
   return "We need this to evaluate your claim.";
 }
 
-function requestItems(items: readonly string[], profile: RegulatoryProfile): ListItem[] {
+function requestItems(items: readonly string[], profile: RegulatoryProfile, context: RequestContext): ListItem[] {
   return items
     .map((i) => oneLine(i, MAX_ITEM_CHARS))
     .filter((i) => i.length > 0)
-    .map((text) => ({ text, detail: `Why we need it: ${whyNeeded(text, profile)}` }));
+    .map((text) => ({ text, detail: `Why we need it: ${whyNeeded(text, profile, context)}` }));
 }
 
 /** The latest reviewer request for information, if the claim is still waiting on it. */
@@ -184,17 +213,21 @@ function outstandingRequest(claim: ClaimRecord): string[] {
 
 /**
  * The forms a claimant may need. `proofOfLossRequested`: this letter asks for a sworn proof of loss, so the form is
- * listed as wanted even when one is already on file (a request for a new or corrected one must not also say "no action
- * needed").
+ * listed as wanted even when one is already on file. A request for a new or corrected one says when the first arrived
+ * and promises no fresh decision window: the §7A clock already runs from that receipt, or was extended.
  */
 function formsBlock(c: LetterContext, proofOfLossRequested = false): Block[] {
   const { claim, insurer } = c;
   const profile = profileOf(claim);
   const decisionDays = decisionDaysText(profile);
+  const form = "Proof of Loss (sworn statement of your claim)";
+  const onFile = proofOfLossOnFile(claim);
   const items: ListItem[] = [
-    proofOfLossOnFile(claim) && !proofOfLossRequested
-      ? { text: "Proof of Loss (sworn statement of your claim)", detail: "We have your signed proof of loss on file. Thank you — no action needed." }
-      : { text: "Proof of Loss (sworn statement of your claim)", detail: `Complete, sign and return it. Once we have it, we will give you our decision in writing within ${decisionDays}.` },
+    onFile && !proofOfLossRequested
+      ? { text: form, detail: "We have your signed proof of loss on file. Thank you — no action needed." }
+      : onFile
+        ? { text: form, detail: `We received your proof of loss on ${formatLetterDate(proofOfLossReceivedOn(claim))}; we have asked for a new or corrected one: complete, sign and return it.` }
+        : { text: form, detail: `Complete, sign and return it. Once we have it, we will give you our decision in writing within ${decisionDays}.` },
   ];
   const lob = claim.intake?.lineOfBusiness;
   if (claim.intake?.lossType === "theft" || lob === "renters" || lob === "homeowners") {
@@ -267,7 +300,7 @@ function acknowledgmentDoc(c: LetterContext): LetterDoc {
     handling.push({ type: "paragraph", text: "Your agent reported this claim to us on your behalf. Notice to your agent counts as notice to us, so you do not need to report it again." });
   }
 
-  const missing = requestItems(intake?.missingInformation ?? [], profile);
+  const missing = requestItems(intake?.missingInformation ?? [], profile, requestContext(claim));
   const needs: Block[] = missing.length
     ? [
         { type: "paragraph", text: "To evaluate your claim, we need the following from you:" },
@@ -322,7 +355,12 @@ function infoRequestDoc(c: LetterContext): LetterDoc {
   const decisionDays = decisionDaysText(profile);
   const statusDays = statusDaysText(profile);
   const requested = c.infoRequested && c.infoRequested.some((i) => i.trim()) ? c.infoRequested : (claim.intake?.missingInformation ?? []);
-  const items = requestItems(requested, profile);
+  const items = requestItems(requested, profile, requestContext(claim));
+  const proofOfLossRequested = items.some((i) => /proof of loss/i.test(i.text));
+  // The §7A promise ("within 21 days after we receive your proof of loss") fits only an insured who has not sent one:
+  // with one on file the clock already runs from its receipt (and this letter extends it), and a third-party claimant
+  // owes no proof of loss under the insured's policy unless this letter asks for one.
+  const awaitsProofOfLoss = !proofOfLossOnFile(claim) && !isThirdParty(claim);
 
   const sections: LetterSection[] = [
     {
@@ -333,15 +371,18 @@ function infoRequestDoc(c: LetterContext): LetterDoc {
     },
     { heading: "How to send it", blocks: [{ type: "paragraph", text: sendInstructions(c) }] },
   ];
-  const proofOfLossRequested = items.some((i) => /proof of loss/i.test(i.text));
-  if (!proofOfLossOnFile(claim) || proofOfLossRequested) sections.push({ heading: "Forms", blocks: formsBlock(c, proofOfLossRequested) });
+  if (awaitsProofOfLoss || proofOfLossRequested) sections.push({ heading: "Forms", blocks: formsBlock(c, proofOfLossRequested) });
   sections.push({
     heading: "What happens next",
     blocks: [
       { type: "paragraph", text: "As soon as we receive these items, we will continue our review." },
       {
         type: "paragraph",
-        text: `We will tell you in writing whether we accept or deny your claim within ${decisionDays} after we receive your properly completed proof of loss. Until we decide, we will write to you at least every ${statusDays} to explain why we need more time.`,
+        text: `${
+          awaitsProofOfLoss
+            ? `We will tell you in writing whether we accept or deny your claim within ${decisionDays} after we receive your properly completed proof of loss.`
+            : "We will tell you in writing whether we accept or deny your claim as soon as our review is complete."
+        } Until we decide, we will write to you at least every ${statusDays} to explain why we need more time.`,
       },
       { type: "paragraph", text: `If you can't get something on this list, call us at ${insurer.claimsPhone} — we'll help you find another way to document your loss.` },
     ],
@@ -383,7 +424,7 @@ function statusUpdateDoc(c: LetterContext): LetterDoc {
   const decisionDays = decisionDaysText(profile);
   const nextBy = formatLetterDate(c.nextStatusLetterBy ?? nextStatusLetterDue(claim, c.date));
   const reason = oneLine(c.reason, MAX_REASON_CHARS) || "Our investigation of your claim is still in progress.";
-  const outstanding = requestItems(outstandingRequest(claim), profile);
+  const outstanding = requestItems(outstandingRequest(claim), profile, requestContext(claim));
 
   const sections: LetterSection[] = [{ heading: "Why we need more time", blocks: [{ type: "paragraph", text: reason }] }];
   if (outstanding.length) {

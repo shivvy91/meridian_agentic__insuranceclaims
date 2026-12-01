@@ -9,10 +9,11 @@ import {
   maskPolicyNumber,
   nextStatusLetterDue,
   safeHttpUrl,
+  whyNeeded,
   type LetterContext,
 } from "@/agents/comms/templates";
 import { loadConfig } from "@/core/config";
-import { MDL_902, extendDecisionClock, initComplianceState, markProofOfLoss, regulatoryDueAt } from "@/core/regulatory";
+import { MDL_902, extendDecisionClock, initComplianceState, markProofOfLoss, profileForState, regulatoryDueAt } from "@/core/regulatory";
 import type { ClaimRecord, CommunicationKind, IntakeResult, PaymentRecord, Policy, VerificationResult } from "@/core/types";
 import { SAMPLE_POLICIES } from "@/data/policies";
 import { getScenario } from "@/data/scenarios";
@@ -279,15 +280,78 @@ describe("info_request (§6D, §7B)", () => {
 
   it("asks for the sworn proof of loss it lists even when one is already on file, and never says no action is needed", () => {
     const onFile = claimFor("incomplete-renters", { verification: { proofOfLossComplete: true } });
+    markProofOfLoss(onFile.compliance, NOW.toISOString());
     const asked = flat(buildLetter("info_request", ctxFor(onFile, { infoRequested: ["A signed, sworn proof of loss", "Photos of the damage"] })).text);
     expect(asked).toContain("FORMS");
-    expect(asked).toContain("Complete, sign and return it.");
+    // Says when the first one arrived and that a new or corrected one is wanted, rather than "complete" as if none had come.
+    expect(asked).toContain("Proof of Loss (sworn statement of your claim) We received your proof of loss on November 29, 2026; we have asked for a new or corrected one: complete, sign and return it.");
+    expect(asked).toContain("A signed, sworn proof of loss Why we need it: Your signed proof of loss is your formal statement of the claim. We need a new or corrected one to finish reviewing your claim.");
     expect(asked).not.toContain("no action needed");
+    // The §7A clock already runs from the first one's receipt (and this letter extends it): no fresh 21 days are promised.
+    expect(asked).not.toMatch(/within 21 days/);
+    expect(asked).toContain("We will tell you in writing whether we accept or deny your claim as soon as our review is complete. Until we decide, we will write to you at least every 45 days");
 
-    // Not asked for, and on file: no Forms section at all.
+    // Not asked for, and on file: no Forms section at all, and no promise tied to receiving a proof of loss.
     const notAsked = flat(buildLetter("info_request", ctxFor(onFile, { infoRequested: ["Photos of the damage"] })).text);
     expect(notAsked).not.toContain("FORMS");
     expect(notAsked).not.toContain("no action needed");
+    expect(notAsked).not.toMatch(/proof of loss/i);
+    expect(notAsked).toContain("as soon as our review is complete");
+
+    // None on file: the form is wanted and the §7A window runs from its receipt.
+    const none = flat(buildLetter("info_request", ctxFor(claimFor("incomplete-renters"), { infoRequested: ["Signed proof of loss form"] })).text);
+    expect(none).toContain("Complete, sign and return it. Once we have it, we will give you our decision in writing within 21 days.");
+    expect(none).toContain("within 21 days after we receive your properly completed proof of loss");
+  });
+
+  it("asks a third-party claimant for no proof of loss and promises no window tied to one", () => {
+    const thirdParty = claimFor("clean-auto", { intake: { claimant: { name: "Kevin Brandt", email: "kevin.brandt@example.com", role: "third_party" }, lossType: "collision" } });
+    thirdParty.submission = { ...thirdParty.submission, attachments: [] };
+    const text = flat(
+      buildLetter("info_request", ctxFor(thirdParty, { infoRequested: ["A written statement of how the accident happened and who was involved", "A repair estimate or invoice and photos of the damage"] })).text,
+    );
+    expect(text).toContain(
+      "A written statement of how the accident happened and who was involved Why we need it: Our insured's liability coverage pays for damage our insured is legally responsible for, so we need to understand how it happened.",
+    );
+    expect(text).toContain("A repair estimate or invoice and photos of the damage Why we need it: This lets us confirm the cost to repair or replace what was damaged.");
+    expect(text).not.toContain("FORMS");
+    expect(text).not.toMatch(/proof of loss/i);
+    expect(text).toContain("as soon as our review is complete");
+  });
+});
+
+describe("whyNeeded", () => {
+  const profile = profileForState("TX");
+  const amount = "This lets us confirm the cost to repair or replace what was damaged.";
+  const owned = "This lets us confirm that you owned the items and what they were worth.";
+  const supporting = "Documents that support the amount claimed (estimates, receipts or photos)";
+
+  it("explains amount documents as the amount on a collision or water claim, and as ownership only on a theft", () => {
+    expect(whyNeeded(supporting, profile, { lossType: "collision" })).toBe(amount);
+    expect(whyNeeded(supporting, profile, { lossType: "water_damage" })).toBe(amount);
+    expect(whyNeeded(supporting, profile)).toBe(amount);
+    expect(whyNeeded("Receipts for the replacement carpet", profile, { lossType: "water_damage" })).toBe(amount);
+    expect(whyNeeded(supporting, profile, { lossType: "theft" })).toBe(owned);
+    expect(whyNeeded("Receipts for the stolen laptop", profile, { lossType: "theft" })).toBe(owned);
+  });
+
+  it("keeps ownership wording for ownership, serial-number and appraisal requests on any loss", () => {
+    for (const lossType of ["theft", "water_damage", "fire", undefined]) {
+      expect(whyNeeded("Proof of ownership for the stolen items (receipts, photos, serial numbers, or appraisals)", profile, { lossType })).toBe(owned);
+      expect(whyNeeded("Serial number of the television", profile, { lossType })).toBe(owned);
+      expect(whyNeeded("An appraisal for the ring", profile, { lossType })).toBe(owned);
+    }
+  });
+
+  it("leaves the other reasons as they were", () => {
+    expect(whyNeeded("Photos of the damage", profile)).toBe("Photos show us the extent of the damage.");
+    expect(whyNeeded("A written repair estimate or invoice", profile)).toBe(amount);
+    expect(whyNeeded("Estimated amount of the loss (repair estimate, invoice, or replacement cost)", profile)).toBe(amount);
+    expect(whyNeeded("Police report number", profile)).toBe("A police report lets us confirm the details of a theft or vandalism loss.");
+    expect(whyNeeded("Date and approximate time of the theft", profile)).toBe("This lets us confirm your policy was in force when the loss happened.");
+    expect(whyNeeded("Policy number or the address on the policy", profile)).toBe("This lets us confirm which policy covers the loss.");
+    expect(whyNeeded("A phone number or email address where we can reach you", profile)).toBe("This lets us reach you quickly about your claim.");
+    expect(whyNeeded("Signed proof of loss form", profile)).toBe("Your signed proof of loss is your formal statement of the claim. Once we have it, we will give you our decision in writing within 21 days.");
   });
 });
 

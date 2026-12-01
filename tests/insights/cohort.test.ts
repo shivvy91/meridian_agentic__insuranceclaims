@@ -11,9 +11,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { makeInsightDeps, scenarioSubmission } from "../helpers";
 import { DEFAULT_ROUTING } from "@/agents/assayer/charter";
+import { buildLetter, type LetterContext } from "@/agents/comms/templates";
 import { DUTIES_PROOF_OF_LOSS_DAYS } from "@/agents/compliance/evaluate";
 import { RELATED_CLAIM_SIGNAL_CODES } from "@/agents/verification/rules";
 import { CohortLoader, InsightsNav, ShareText, SyntheticBanner } from "@/components/insights/frame";
+import { loadConfig } from "@/core/config";
 import { ConflictError, ValidationError } from "@/core/errors";
 import { parseHumanReviewInput, validateReviewAgainstClaim } from "@/core/hitl";
 import { makeClock, profileForState } from "@/core/regulatory";
@@ -52,8 +54,11 @@ import {
   BETTERMENT_FLOOR_CENTS,
   COHORT_OWNER,
   COHORT_REVIEWERS,
+  PROOF_OF_LOSS_ITEM,
   PROOF_OF_LOSS_WINDOW_DAYS,
   REASON_CODES,
+  SUPPORTING_DOCUMENTS_ITEM,
+  THIRD_PARTY_DAMAGES_ITEM,
   bettermentAdjusted,
   clearsReferral,
   denialBasis,
@@ -449,6 +454,11 @@ function gateClaim(v: Partial<VerificationResult> = {}, lossType = "water_damage
   });
 }
 
+/** The letter the claimant gets for a claim, with the items a request lists (the comms agent's context, by email). */
+function letterCtx(claim: ClaimRecord, infoRequested?: string[]): LetterContext {
+  return { claim, insurer: loadConfig().insurer, date: "2026-12-01T12:00:00.000Z", recipientName: claim.intake?.claimant.name ?? "Policyholder", delivery: "email", infoRequested };
+}
+
 /** Every scripted review has to survive the real gate's validation, not just look right. */
 function accepted(claim: ClaimRecord, review: HumanReviewInput | undefined): HumanReviewInput {
   if (!review) throw new Error("expected a scripted review, got no action");
@@ -571,6 +581,102 @@ describe("scripted reviewers", () => {
     expect(items.every((item) => item.length > 0 && item.length <= 500)).toBe(true);
     expect(() => parseHumanReviewInput(scriptedFirstAction(referral, SCRIPT))).not.toThrow();
     expect(infoRequestItems({ intake: undefined })).toHaveLength(2);
+  });
+
+  it("on a collision with proofs of loss on file, asks only for documents that support the amount, worded as an amount request", () => {
+    // Estimate and photos came with the FNOL: verification accepted them as proofs of loss for physical damage.
+    const collision = gateClaim({ recommendation: "investigate", proofOfLossComplete: true }, "collision", {
+      submission: { ...makeClaimFixture().submission, attachments: [{ name: "estimate.pdf", kind: "estimate" }, { name: "rear.jpg", kind: "photo" }] },
+    });
+    if (collision.intake) collision.intake.lineOfBusiness = "auto";
+    const items = infoRequestItems(collision);
+    expect(items).toEqual([SUPPORTING_DOCUMENTS_ITEM]);
+    const first = scriptedFirstAction(collision, { ...SCRIPT, clearAfterInvestigation: false });
+    expect(first).toMatchObject({ decision: "request_info", reasonCode: REASON_CODES.dutiesRequest, infoRequested: items });
+    const text = buildLetter("info_request", letterCtx(collision, items)).text.replace(/\s+/g, " ");
+    expect(text).toContain(`${SUPPORTING_DOCUMENTS_ITEM} Why we need it: This lets us confirm the cost to repair or replace what was damaged.`);
+    expect(text).not.toContain("owned the items");
+  });
+
+  it("asks for a signed, sworn proof of loss only when none is on file, however the file shows one", () => {
+    const nothing = gateClaim({ recommendation: "investigate", proofOfLossComplete: false });
+    expect(infoRequestItems(nothing)).toEqual([PROOF_OF_LOSS_ITEM, SUPPORTING_DOCUMENTS_ITEM]);
+    expect(infoRequestItems({ intake: undefined })).toEqual([PROOF_OF_LOSS_ITEM, SUPPORTING_DOCUMENTS_ITEM]);
+
+    const onFile: [string, ClaimRecord][] = [
+      ["verification accepted proofs of loss", gateClaim({ recommendation: "investigate", proofOfLossComplete: true })],
+      ["signed form attached to the FNOL", gateClaim({ recommendation: "investigate", proofOfLossComplete: false }, "water_damage", { submission: { ...makeClaimFixture().submission, attachments: [{ name: "pol.pdf", kind: "proof_of_loss" }] } })],
+      ["the §7A clock records receipt", gateClaim({ recommendation: "investigate", proofOfLossComplete: false }, "water_damage", { compliance: { ...makeClaimFixture().compliance, proofOfLossReceivedAt: "2026-11-29T12:00:00.000Z" } })],
+    ];
+    for (const [label, claim] of onFile) {
+      expect(infoRequestItems(claim), label).toEqual([SUPPORTING_DOCUMENTS_ITEM]);
+      // A stale intake gap is not repeated either; the other gaps are kept.
+      if (claim.intake) claim.intake.missingInformation = ["Signed proof of loss form", "Photos of the damage"];
+      expect(infoRequestItems(claim), label).toEqual(["Photos of the damage"]);
+      if (claim.intake) claim.intake.missingInformation = ["Signed proof of loss form"];
+      expect(infoRequestItems(claim), label).toEqual([SUPPORTING_DOCUMENTS_ITEM]);
+    }
+  });
+
+  it("a claim with a proof of loss on file: the information request does not contradict the acknowledgment", () => {
+    const claim = gateClaim({ recommendation: "investigate", proofOfLossComplete: true }, "theft", {
+      submission: { ...makeClaimFixture().submission, attachments: [{ name: "pol.pdf", kind: "proof_of_loss" }, { name: "tv-invoice.pdf", kind: "invoice" }] },
+      compliance: { ...makeClaimFixture().compliance, proofOfLossReceivedAt: "2026-11-29T12:00:00.000Z" },
+    });
+    const items = infoRequestItems(claim);
+    expect(items.some((i) => /proof of loss/i.test(i))).toBe(false);
+    const flat = (s: string) => s.replace(/\s+/g, " ");
+    const ack = flat(buildLetter("acknowledgment", letterCtx(claim)).text);
+    const request = flat(buildLetter("info_request", letterCtx(claim, items)).text);
+    expect(ack).toContain("Proof of Loss (sworn statement of your claim) We have your signed proof of loss on file. Thank you — no action needed.");
+    // The request has no Forms entry for the proof of loss, asks for nothing the acknowledgment said was on file, and
+    // promises no fresh 21 days from a proof of loss "we receive".
+    expect(request).not.toContain("FORMS");
+    expect(request).not.toMatch(/proof of loss/i);
+    expect(request).not.toContain("Complete, sign and return");
+    expect(request).toContain("We will tell you in writing whether we accept or deny your claim as soon as our review is complete.");
+
+    // When a person does ask for a new or corrected one, the Forms entry says so and gives the date of the first.
+    const asked = flat(buildLetter("info_request", letterCtx(claim, [PROOF_OF_LOSS_ITEM, ...items])).text);
+    expect(asked).toContain("We received your proof of loss on November 29, 2026; we have asked for a new or corrected one: complete, sign and return it.");
+    expect(asked).not.toContain("no action needed");
+    expect(asked).not.toMatch(/within 21 days/);
+  });
+
+  it("asks a third-party claimant for what a liability claim needs, under its own reason code, never a sworn proof of loss", () => {
+    const thirdParty = (attachments: ClaimRecord["submission"]["attachments"], missing: string[] = [], proofOfLossComplete = false) => {
+      const claim = gateClaim({ recommendation: "investigate", proofOfLossComplete }, "collision", { submission: { ...makeClaimFixture().submission, attachments } });
+      if (claim.intake) {
+        claim.intake.claimant = { name: "Kevin Brandt", email: "kevin.brandt@example.com", role: "third_party" };
+        claim.intake.lineOfBusiness = "auto";
+        claim.intake.missingInformation = missing;
+      }
+      return claim;
+    };
+    const statement = "A written statement of how the accident happened and who was involved";
+    // Estimate and photos on file (verification counts them as proofs of loss): only the statement.
+    const documented = thirdParty([{ name: "estimate.pdf", kind: "estimate" }, { name: "door.jpg", kind: "photo" }], [], true);
+    expect(infoRequestItems(documented)).toEqual([statement]);
+    // Nothing on file: the statement and the damage documents.
+    expect(infoRequestItems(thirdParty([]))).toEqual([statement, THIRD_PARTY_DAMAGES_ITEM]);
+    // Intake's gaps are kept, except the proof of loss, which is the insured's duty.
+    expect(infoRequestItems(thirdParty([], ["Photos of the damage", "A written repair estimate or invoice", "Signed proof of loss form"]))).toEqual([
+      statement,
+      "Photos of the damage",
+      "A written repair estimate or invoice",
+    ]);
+
+    for (const requestInfoFirst of [true, false]) {
+      const first = scriptedFirstAction(documented, { ...SCRIPT, clearAfterInvestigation: false, requestInfoFirst });
+      expect(first).toMatchObject({ decision: "request_info", reasonCode: REASON_CODES.thirdPartyRequest, infoRequested: [statement] });
+      expect(first.notes).toMatch(/^Scripted cohort review: .*third-party claimant/);
+      expect(() => parseHumanReviewInput(first)).not.toThrow();
+    }
+
+    const text = buildLetter("info_request", letterCtx(thirdParty([]), infoRequestItems(thirdParty([])))).text.replace(/\s+/g, " ");
+    expect(text).toContain("Our insured's liability coverage pays for damage our insured is legally responsible for");
+    expect(text).not.toMatch(/proof of loss/i);
+    expect(text).not.toContain("FORMS");
   });
 
   it("marks every review as scripted, so nobody reads it as an adjuster's judgment", () => {
@@ -994,18 +1100,29 @@ describe("seedCohort (sample of 12 builders, one wave)", () => {
       expect(c.verification?.recommendation, c.id).toBe("investigate");
       expect(clearsReferral(c, script), c.id).toBe(false);
       // One information request, then nothing: no decision, and the letter went out.
-      expect(c.review?.history.map((h) => `${h.decision}:${h.reasonCode}`), c.id).toEqual([`request_info:${REASON_CODES.dutiesRequest}`]);
+      const reasonCode = c.intake?.claimant.role === "third_party" ? REASON_CODES.thirdPartyRequest : REASON_CODES.dutiesRequest;
+      expect(c.review?.history.map((h) => `${h.decision}:${h.reasonCode}`), c.id).toEqual([`request_info:${reasonCode}`]);
       expect(c.review?.history[0]?.infoRequested).toEqual(infoRequestItems(c));
       expect(c.decision).toBeUndefined();
       expect(c.communications.filter((m) => m.kind === "info_request")).toHaveLength(1);
     }
 
     const line = resultA.status.plantedEffects?.find((l) => /did not clear/.test(l)) ?? "";
-    expect(line).toMatch(new RegExp(`^${waiting.length} referrals? the script did not clear (is|are) waiting for the information requested under the Duties After Loss condition`));
+    expect(line).toMatch(new RegExp(`^${waiting.length} referrals? the script did not clear (is|are) waiting for the information requested \\(status info_requested`));
     expect(line.match(/CLM-\d{4}-\d{6}/g)).toEqual(waiting.map((c) => c.id).sort());
+    // Who they are, counted from the claim files: this sample's two are homeowners or renters insureds, both asked for
+    // a sworn proof of loss they have not sent, so the 60-day period is the one that applies.
+    const property = waiting.filter((c) => c.intake?.claimant.role !== "third_party" && ["homeowners", "renters"].includes(c.intake?.lineOfBusiness ?? ""));
+    const askedForProofOfLoss = property.filter((c) => (c.review?.history[0]?.infoRequested ?? []).some((i) => /proof of loss/i.test(i)));
+    expect(property).toHaveLength(waiting.length);
+    expect(line).toContain(
+      `Of these, ${property.length} are homeowners or renters insureds asked for information under the policy's Duties After Loss condition, ${askedForProofOfLoss.length} of them for a signed, sworn proof of loss, which that condition allows ${PROOF_OF_LOSS_WINDOW_DAYS} days after the request to send.`,
+    );
+    expect(line).not.toMatch(/Personal Auto Policy|third-party/);
     const oldest = Number(/the oldest request was (\d+) days? old on the last simulated day/.exec(line)?.[1]);
     expect(oldest).toBeLessThan(PROOF_OF_LOSS_WINDOW_DAYS);
-    expect(line).toContain("No claim was denied for unmet duties");
+    expect(line).toContain("No claim was denied for unmet duties: the scripted reviewers never deny a referral they do not clear;");
+    expect(line).toContain(`inside the ${PROOF_OF_LOSS_WINDOW_DAYS} days the homeowners and renters forms allow for a requested proof of loss`);
   });
 
   it("claims verification did not refer for investigation have the same outcomes as before the duties fix (same script draws)", () => {

@@ -11,16 +11,18 @@
  *   verification recommends investigate  the script clears the referral (half of the scripts, and only when a payable
  *                                        amount and no high-severity indicator is on file): approve the payable amount,
  *                                        at once or (60%) after an information request and a 2-20 day wait;
- *                                        not cleared: request information under the Duties After Loss condition, then
- *                                        take no further action, so the claim waits (info_requested) for what was asked
+ *                                        not cleared: request information (an insured under the policy's duties
+ *                                        condition, a third-party claimant what a liability claim needs), then take no
+ *                                        further action, so the claim waits (info_requested) for what was asked
  *   verification recommends approve      approve the recommended amount, except water or fire approvals above
  *                                        $2,500, 70% of which are reduced by 15% with reason code BETTERMENT_REMOVED
  *   no verification result on file       treated as a referral the script cannot clear
  *
  * No claim is denied for unmet duties. The condition gives the insured time to comply (on the homeowners and renters
- * forms, 60 days after the request to send a signed, sworn proof of loss) and the cohort's whole clock is shorter than
- * that, so any such denial would come before the duty could lapse: the unfair-claims-practice pattern the domain review
- * removed from the hand-built demo. Unmet duties pend a claim; they are not a reason to deny it early.
+ * forms, 60 days after the request to send a signed, sworn proof of loss; the Personal Auto Policy sets no fixed
+ * period) and the cohort's whole clock is shorter than 60 days, so any such denial would come before the duty could
+ * lapse: the unfair-claims-practice pattern the domain review removed from the hand-built demo. Unmet duties pend a
+ * claim; they are not a reason to deny it early. A third-party claimant owes no duties under the insured's policy.
  */
 import type { Cents, ClaimRecord, HumanReviewInput } from "@/core/types";
 import type { Prng } from "./prng";
@@ -49,6 +51,8 @@ const BETTERMENT_LOSS_TYPES: ReadonlySet<string> = new Set(["water_damage", "fir
 export const REASON_CODES = {
   betterment: "BETTERMENT_REMOVED",
   dutiesRequest: "DUTIES_AFTER_LOSS_REQUEST",
+  /** An information request to a third-party claimant: the insured's duties condition does not bind them. */
+  thirdPartyRequest: "THIRD_PARTY_INFO_REQUEST",
   cleared: "INVESTIGATION_CLEARED",
   exclusion: "EXCLUSION_APPLIES",
   notInForce: "NO_COVERAGE_IN_FORCE",
@@ -200,28 +204,74 @@ export function scriptedDecision(claim: ClaimRecord, script: ReviewScript): Huma
   return { reviewer: script.reviewer, decision: "approve", notes: `${SCRIPTED}: approved the recommended amount.` };
 }
 
-const DEFAULT_INFO_ITEMS = ["A signed, sworn proof of loss", "Documents that support the amount claimed (estimates, receipts or photos)"];
+export const PROOF_OF_LOSS_ITEM = "A signed, sworn proof of loss";
+export const SUPPORTING_DOCUMENTS_ITEM = "Documents that support the amount claimed (estimates, receipts or photos)";
+export const THIRD_PARTY_DAMAGES_ITEM = "A repair estimate or invoice and photos of the damage";
 
-/** What the scripted reviewer asks for: the items intake listed as missing, else a proof of loss and supporting documents. */
-export function infoRequestItems(claim: Pick<ClaimRecord, "intake">): string[] {
-  const missing = (claim.intake?.missingInformation ?? []).map((item) => item.trim().slice(0, 500)).filter((item) => item.length > 0);
-  return missing.length > 0 ? missing.slice(0, 10) : [...DEFAULT_INFO_ITEMS];
+/** What the reviewer reads off the claim file to word a request (a partial file asks for everything). */
+type RequestFile = Pick<ClaimRecord, "intake"> & Partial<Pick<ClaimRecord, "submission" | "verification" | "compliance">>;
+
+function hasAttachment(claim: RequestFile, ...kinds: string[]): boolean {
+  return (claim.submission?.attachments ?? []).some((a) => kinds.includes(a.kind));
+}
+
+/**
+ * A proof of loss is on file: a signed form came with the notice of loss, verification accepted the documents as proofs
+ * of loss, or the §7A clock records receipt. The same test the claimant letters use (src/agents/comms/templates.ts).
+ */
+export function proofOfLossOnFile(claim: RequestFile): boolean {
+  return claim.verification?.proofOfLossComplete === true || claim.compliance?.proofOfLossReceivedAt !== undefined || hasAttachment(claim, "proof_of_loss");
+}
+
+/** The claimant is not the named insured: a liability claim against the insured, not a first-party one. */
+export function isThirdPartyClaimant(claim: Pick<ClaimRecord, "intake">): boolean {
+  return claim.intake?.claimant.role === "third_party";
+}
+
+/** The statement a liability claim needs from a third-party claimant. */
+export function thirdPartyStatementItem(claim: Pick<ClaimRecord, "intake">): string {
+  return `A written statement of how the ${claim.intake?.lossType === "collision" ? "accident" : "damage"} happened and who was involved`;
+}
+
+/**
+ * What the scripted reviewer asks for.
+ *  - A third-party claimant: a statement of how it happened, plus the items intake listed as missing or, when none
+ *    were, the damage documents not on file. Never a sworn proof of loss: that is the insured's duty under the policy.
+ *  - An insured: the items intake listed as missing, else supporting documents, with a signed, sworn proof of loss
+ *    first only when none is on file (asking again for one already received would contradict the acknowledgment).
+ */
+export function infoRequestItems(claim: RequestFile): string[] {
+  const onFile = proofOfLossOnFile(claim);
+  const thirdParty = isThirdPartyClaimant(claim);
+  const missing = (claim.intake?.missingInformation ?? [])
+    .map((item) => item.trim().slice(0, 500))
+    .filter((item) => item.length > 0 && !((onFile || thirdParty) && /proof of loss/i.test(item)));
+  if (thirdParty) {
+    const damages = hasAttachment(claim, "estimate", "invoice") && hasAttachment(claim, "photo") ? [] : [THIRD_PARTY_DAMAGES_ITEM];
+    return [thirdPartyStatementItem(claim), ...(missing.length > 0 ? missing : damages)].slice(0, 10);
+  }
+  if (missing.length > 0) return missing.slice(0, 10);
+  return onFile ? [SUPPORTING_DOCUMENTS_ITEM] : [PROOF_OF_LOSS_ITEM, SUPPORTING_DOCUMENTS_ITEM];
 }
 
 /**
  * The reviewer's first action on a claim at the gate: the final decision where the table has one and the script does
- * not ask first; otherwise (a referral the script asks about first, or one it does not clear) an information request
- * under the Duties After Loss condition. Always an action.
+ * not ask first; otherwise (a referral the script asks about first, or one it does not clear) an information request,
+ * under the policy's duties condition for an insured and as a liability request for a third-party claimant. Always an
+ * action.
  */
 export function scriptedFirstAction(claim: ClaimRecord, script: ReviewScript): HumanReviewInput {
   const askFirst = script.requestInfoFirst && isReferral(claim);
+  const thirdParty = isThirdPartyClaimant(claim);
   return (
     (askFirst ? undefined : scriptedDecision(claim, script)) ?? {
       reviewer: script.reviewer,
       decision: "request_info",
       infoRequested: infoRequestItems(claim),
-      reasonCode: REASON_CODES.dutiesRequest,
-      notes: `${SCRIPTED}: information requested before a decision on the referral.`,
+      reasonCode: thirdParty ? REASON_CODES.thirdPartyRequest : REASON_CODES.dutiesRequest,
+      notes: thirdParty
+        ? `${SCRIPTED}: information requested from the third-party claimant before a decision on the referral.`
+        : `${SCRIPTED}: information requested before a decision on the referral.`,
     }
   );
 }

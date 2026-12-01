@@ -48,6 +48,7 @@ import {
   REASON_CODES,
   REQUEST_INFO_RATE,
   BETTERMENT_RATE,
+  isThirdPartyClaimant,
   scriptedDecision,
   scriptedFirstAction,
 } from "./reviewers";
@@ -242,6 +243,43 @@ function compareVersions(a: string, b: string): number {
 const idList = (ids: readonly string[]) => (ids.length > 0 ? `: ${ids.join(", ")}` : "");
 const dayRange = (r: { from: number; to: number }) => `${r.from}-${r.to}`;
 
+/** The claim's latest information request asks for a signed, sworn proof of loss. */
+function requestsProofOfLoss(claim: ClaimRecord): boolean {
+  const last = [...(claim.review?.history ?? [])].reverse().find((h) => h.decision === "request_info");
+  return (last?.infoRequested ?? []).some((item) => /proof of loss/i.test(item));
+}
+
+/**
+ * Who the claims waiting on an information request are, by what the policy asks of them: homeowners and renters
+ * insureds answer under the Duties After Loss condition (60 days after the request for a signed, sworn proof of loss),
+ * Personal Auto Policy insureds under a duties condition that sets no fixed period, and a third-party claimant under
+ * no condition of the insured's policy. Empty when nothing is waiting.
+ */
+export function waitingBreakdown(waiting: readonly ClaimRecord[]): string {
+  const is = (n: number) => (n === 1 ? "is" : "are");
+  const thirdParty = waiting.filter(isThirdPartyClaimant).length;
+  const insureds = waiting.filter((c) => !isThirdPartyClaimant(c));
+  const lob = (c: ClaimRecord) => c.intake?.lineOfBusiness;
+  const property = insureds.filter((c) => lob(c) === "homeowners" || lob(c) === "renters");
+  const auto = insureds.filter((c) => lob(c) === "auto").length;
+  const other = insureds.length - property.length - auto;
+  const proofOfLoss = property.filter(requestsProofOfLoss).length;
+  const parts: string[] = [];
+  if (property.length > 0) {
+    parts.push(
+      `${property.length} ${is(property.length)} ${property.length === 1 ? "a homeowners or renters insured" : "homeowners or renters insureds"} asked for information under the policy's Duties After Loss condition${
+        proofOfLoss > 0 ? `, ${proofOfLoss} of them for a signed, sworn proof of loss, which that condition allows ${PROOF_OF_LOSS_WINDOW_DAYS} days after the request to send` : ""
+      }`,
+    );
+  }
+  if (auto > 0) parts.push(`${auto} ${is(auto)} ${auto === 1 ? "a Personal Auto Policy insured" : "Personal Auto Policy insureds"}, whose duties condition sets no fixed period to answer`);
+  if (thirdParty > 0) {
+    parts.push(`${thirdParty} ${is(thirdParty)} ${thirdParty === 1 ? "a third-party claimant" : "third-party claimants"} asked for what a liability claim needs (the insured's duties condition does not bind a third party)`);
+  }
+  if (other > 0) parts.push(`${other} ${is(other)} ${other === 1 ? "an insured" : "insureds"} with no line of business on file`);
+  return parts.length > 0 ? `Of these, ${parts.join("; ")}` : "";
+}
+
 async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Promise<CohortResult> {
   const started = performance.now();
   const plan = planCohort(options.seed, options.waves, options.sample);
@@ -427,7 +465,9 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
     return asked ? Math.floor((timeOf(plan.lastDay) - Date.parse(asked)) / DAY_MS) : 0;
   };
   const oldestRequest = Math.max(0, ...waiting.map(requestAgeDays));
-  const withinWindow = waiting.length > 0 && oldestRequest < PROOF_OF_LOSS_WINDOW_DAYS;
+  // The 60 days are the homeowners and renters forms' period for a requested proof of loss; nothing else has one.
+  const proofOfLossWithinWindow = waiting.some(requestsProofOfLoss) && oldestRequest < PROOF_OF_LOSS_WINDOW_DAYS;
+  const waitingOn = waitingBreakdown(waiting);
 
   const plantedEffects: string[] = [
     `Reviewer decisions are scripted: ${plural(reviews - infoRequests, "decision")} and ${plural(infoRequests, "information request")} by ${COHORT_REVIEWERS.map((r) => `"${r}"`).join(" and ")} follow a fixed decision table (deny when verification recommends denial; on a referral for investigation, approve the payable amount when the script clears it, after an information request in ${percent(REQUEST_INFO_RATE)} of scripts, and otherwise request information and wait for it; approve otherwise).`,
@@ -436,10 +476,14 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
     `${plural(held.length, "review")} of ${planned.lateReviews} planned ${held.length === 1 ? "was" : "were"} held until after the decision due date (SLA-breach deviations)${idList(held)}. So that no "more time needed" notice extended those clocks, the daily SLA sweep was skipped on days ${outages} (${plural(sweepsSkipped, "scripted outage day")}).`,
     `${plural(reversed.length, "straight-through payout")} of ${planned.payoutReversals} planned ${reversed.length === 1 ? "was" : "were"} returned the day after payment and re-issued (rework paths)${idList(reversed)}.`,
     `${plural(leftOpen.length, "claim")} of ${planned.leftOpen} planned ${leftOpen.length === 1 ? "was" : "were"} left waiting at the human gate (work in progress)${idList(leftOpen)}.`,
-    `${plural(waiting.length, "referral")} the script did not clear ${waiting.length === 1 ? "is" : "are"} waiting for the information requested under the Duties After Loss condition (status info_requested; the daily SLA sweep sends the §7B status letters as they fall due)${idList(waiting.map((c) => c.id))}. No claim was denied for unmet duties${
-      withinWindow
-        ? `: the oldest request was ${plural(oldestRequest, "day")} old on the last simulated day, inside the ${PROOF_OF_LOSS_WINDOW_DAYS} days the insured has to send a signed, sworn proof of loss`
-        : " (the scripted reviewers never deny on that ground)"
+    `${plural(waiting.length, "referral")} the script did not clear ${waiting.length === 1 ? "is" : "are"} waiting for the information requested (status info_requested; the daily SLA sweep sends the §7B status letters as they fall due)${idList(waiting.map((c) => c.id))}.${
+      waitingOn ? ` ${waitingOn}.` : ""
+    } No claim was denied for unmet duties: the scripted reviewers never deny a referral they do not clear${
+      waiting.length > 0
+        ? `; the oldest request was ${plural(oldestRequest, "day")} old on the last simulated day${
+            proofOfLossWithinWindow ? `, inside the ${PROOF_OF_LOSS_WINDOW_DAYS} days the homeowners and renters forms allow for a requested proof of loss` : ""
+          }`
+        : ""
     }.`,
   ];
   if (plan.amendment) {
