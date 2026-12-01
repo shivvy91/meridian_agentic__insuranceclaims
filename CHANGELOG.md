@@ -7,6 +7,90 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+#### Audit of the live showcase
+A page-by-page audit of the deployed read-only showcase, as a visitor sees it, found figures that were wrong or did not
+say what they counted, refusals that did not explain themselves, a read that wrote to the ledger, and a cohort that
+denied claims before the duty it cited could lapse. Each code fix has a regression test; the full suite is 2,467 tests
+in 104 files.
+- **§7B-extended decision clocks no longer read as overdue.** A §7A decision clock that a timely §7B "more time" notice
+  had extended was still judged by its 21-day date outside the engine: the home headline, `/review`, the `/claims` SLA
+  column and the claim file showed it as "Overdue by N days", and the ops check listed it as past due. `nextDeadline`
+  (`src/lib/claims-view.ts`), the review-queue order (`src/core/runtime.ts`) and `slaBacklogCheck` now skip an open
+  extended decision clock, so its 45-day status-letter clock is the next deadline, as in the compliance evaluation. The
+  claim file reads "Extended by §7B notice on <date> · 45-day status letters govern", and a decision made after the
+  21-day date under the extension reads "Met · extended by §7B notice on <date>". A breached clock still counts. The
+  Assayer's roster monogram is AS (was CG).
+- **Home and AI Ops figures say what they count.** Straight-through has one definition on both pages: the decided
+  claims the straight-through policy decided, out of all decided claims (`straightThroughOfDecided`), shown with its
+  counts ("19 of 48 decided claims" on the cohort, "—" when nothing is decided). AI Ops used to show a share of routed
+  claims. `DashboardMetrics` gains `straightThroughClaims` and `decidedClaims`, and `AiQualitySummary` gains
+  `quality.decided`. The Offline evaluation card names the split the gate scores (dev), says its case count spans all
+  splits (with a per-split breakdown) and says which split the failing cases are in (all 3 are holdout cases in the
+  shipped report). The home feed is titled Latest activity, and cohort events on a simulated clock ahead of the wall
+  clock show their date instead of "just now" (`ActivityFeed` gains an `absolute` prop). The ledger tile formats its
+  event count with a thousands separator. The review callout says who the queued claims are waiting on ("4 claims
+  waiting for a human decision · 18 waiting on information from the claimant" on the cohort, where it read "22 claims
+  waiting for a human decision"; `queueTitle` in `src/lib/claims-view.ts`), and the Claims tile hint splits "with a
+  reviewer" from "awaiting the claimant".
+- **`/regulatory` states the routing limits in force.** Its four-eyes row printed the operator setting ($5,000) while the
+  showcase routes under Process Charter v1.1.0 ($2,500). It now prints the stricter of the two for each threshold and,
+  where they differ, names the charter version and the operator setting. The `/insights` banner labels its routing as
+  the operator setting used while seeding. The `/charter` conformance heatmap counts handler attempts, so its columns
+  read Attempts and Per attempt. The Version Cohorts caveat says the two cohorts can differ in claim mix.
+- **A refused action explains itself, and an anonymous read never writes.** `callApi` (`src/lib/api-client.ts`) words
+  the admin guard's 401 (an admin session is needed) and its 503 `admin_token_not_configured` (this deployment is
+  read-only) for the person at the button; the API's JSON, codes and headers are unchanged. On a production deployment,
+  `GET /api/ops/check` with no stored report answers `{ report: null, fresh: false }` instead of running a check that
+  stored a report and appended an `ops.check` event; outside production it still runs a first one. The `/integrations`
+  empty states are true on the showcase, and the mock Vercel adapter's deployment list is labelled simulated. The
+  read-only notice names the simulated clock's "today", and `/audit` says that cohort events carry the simulated clock,
+  one tick a day at 12:00 UTC, so their order is the ledger sequence. Page titles read Review Queue and Audit Ledger,
+  "Assayer" is capitalised where it names the agent, the meta description no longer reads "a assayer" (Open Graph tags
+  added), and the notice's fallback repository link uses the repository's current name.
+- **A re-issued payment says it replaces the returned one.** After the bank returned a posted payout and it was
+  re-issued, the claimant got a second "Payment sent" letter that never mentioned the return. The re-issued payout's
+  letter is now titled "Payment re-sent" and names the returned payment's reference and return date, saying this payment
+  replaces it. Letters with no returned earlier payout are unchanged.
+- **Information requests ask for the proof of loss they list.** A letter that listed a signed, sworn proof of loss for a
+  claim that already counted one on file also said "We have your signed proof of loss on file. Thank you — no action
+  needed." It now lists the form as wanted whenever the letter asks for it.
+- **New compliance finding `DENIAL_BEFORE_DUTY_LAPSED`** (warning, `CTRL-DENIAL-PROVISION`). It fires on a denial that
+  rests on the Duties After Loss condition (reason code `DUTIES_AFTER_LOSS`, or a provision that names the condition)
+  when no written request reached the claimant before it (a claim-file notation does not count), or when it came 60
+  calendar days or fewer after the first request. It is a warning because the file cannot show whether another duty
+  lapsed: like other warnings it takes 5 points off the final grade's compliance dimension and does not fail
+  attestation. The hand-built suspicious-theft scenario (request on day 0, denial on day 61) raises none.
+- **The Proving Cohort no longer denies for unmet duties.** A referral the scripted reviewer did not clear was denied
+  under Duties After Loss, inside a cohort whose whole simulated span is shorter than the 60 days the condition gives the
+  insured. It now gets an information request (reason code `DUTIES_AFTER_LOSS_REQUEST`) and waits, `info_requested`,
+  while the daily sweep sends its §7B status letters; a cleared referral is approved as before. The generator's draws are
+  unchanged, and every claim verification did not refer for investigation keeps its earlier outcome (pinned by a test).
+  The banner counts decisions and information requests separately and lists the waiting referrals; `cohort.seeded`
+  gains `awaitingInformation`. Seed 7 now gives (before in brackets): 49 scripted reviews, 29 decisions and 20
+  information requests (58 reviews, 11 requests); 11 denials (29, 18 of them under Duties After Loss); 48 closed and 22
+  open claims, 18 of them waiting for requested information, the oldest request 45 days old (66 and 4); straight-through
+  19 of 48 decided claims (19 of 66); human–agent agreement 24 of 29 (42 of 47); gate dwell median 3.0 days and 90th
+  percentile 22.0 days over 29 decided waits (21.0 days over 47); Trace Register 1,300 events (1,453); 3,285 ledger
+  events from `npm run cohort` and 3,280 in the showcase snapshot (3,592 and 3,587). No `DENIAL_BEFORE_DUTY_LAPSED`
+  finding fires in the cohort.
+- **Docs.** `SECURITY.md` and `CODE_OF_CONDUCT.md` no longer carry placeholder contact addresses: security reports go
+  through GitHub's private vulnerability reporting, otherwise through the owner's GitHub profile, and conduct reports go
+  to the owner the same way. The README documentation table counts 16 ADRs. `MERIDIAN_PUBLIC_BASE_URL` is marked reserved
+  (parsed into the config, read by no code) in `docs/DEPLOY_VERCEL.md` and `.env.example`, and the README no longer
+  recommends setting it. The cohort figures, the API reference, the agent cards and ADRs 0013, 0014 and 0016 now
+  describe the behaviour above.
+
+#### Process Insights correctness review
+- **Stale threshold amendments are refused at acceptance (409).** Two threshold amendments could each be a valid
+  tightening when filed, for example a $5,000 limit lowered to $2,500 in one and to $1,000 in the other. Once the
+  stricter one had been accepted, accepting the other still went through: it loosened the routing in force (from
+  $1,000 back to $2,500) and wrote a changelog entry naming the wrong previous value. `resolveAmendment` now calls
+  `assertThresholdStillTightens` against the charter as it stands. A stale amendment gets a `ConflictError` (409),
+  nothing changes, and it stays proposed for a person to reject. This applies to every threshold amendment, whatever
+  its origin. Regression test: `tests/insights/stale-threshold-amendment.test.ts`.
+
 ### Added
 
 #### Process Insights (`src/insights/`, `/insights`)
@@ -16,7 +100,7 @@ simulation like every other task.
 - **Proving Cohort** (`src/insights/cohort/`): seeds about 70 synthetic FNOLs (the development-split evaluation inputs
   and the demo scenarios, two waves) through the real pipeline on a simulated clock, with scripted reviewers, a daily
   SLA sweep and one impact-study amendment accepted between the waves. Every planted effect (late reviews, payout
-  reversals, claims left open, betterment adjustments) is listed in a banner on every `/insights` page. Holdout cases
+  reversals, claims left open, referrals waiting for requested information, betterment adjustments) is listed in a banner on every `/insights` page. Holdout cases
   are excluded by test, and seeding refuses to run while any integration is live.
 - **Trace Register** (`event-log.ts`, `xes.ts`): the ledger as a process-mining event log, one case per claim, ordered
   by ledger sequence, downloadable as JSON or XES. The XES is structurally tested, not schema-validated.
@@ -94,7 +178,7 @@ A production deployment is now a populated, read-only public showcase instead of
 - **Tests:** `tests/core/showcase.test.ts` (build output, hydration, never-overwrite, once per dir, opt-out, tampered
   snapshot, four concurrent cold starts, the cron sweep on a fresh and on an aged hydrated store, `getMeridian()` wiring),
   `tests/ui/showcase.smoke.test.ts` (notice visibility; every page renders over a hydrated store) and
-  `tests/ui/display-clock.test.ts`: 31 tests; the full suite is 2,427 tests in 100 files.
+  `tests/ui/display-clock.test.ts`: 31 tests at the time; the full suite was then 2,427 tests in 100 files.
 - **Docs:** `docs/DEPLOY_VERCEL.md` § 14 "Public showcase", ADR 0016, README "Going live", `.env.example`.
 
 ### Changed
@@ -123,15 +207,6 @@ A production deployment is now a populated, read-only public showcase instead of
   OFL 1.1), uppercase tracked UI labels, hairline rules instead of shadows, one 4px corner, and buttons that invert on
   hover. Status colours (success, warning, danger, info) are an app addition in the same earthy family.
 - Screenshots, walkthrough GIF/MP4 and social preview regenerated in the new design.
-
-### Fixed
-- **Stale threshold amendments are refused at acceptance (409).** Two threshold amendments could each be a valid
-  tightening when filed, for example a $5,000 limit lowered to $2,500 in one and to $1,000 in the other. Once the
-  stricter one had been accepted, accepting the other still went through: it loosened the routing in force (from
-  $1,000 back to $2,500) and wrote a changelog entry naming the wrong previous value. `resolveAmendment` now calls
-  `assertThresholdStillTightens` against the charter as it stands. A stale amendment gets a `ConflictError` (409),
-  nothing changes, and it stays proposed for a person to reject. This applies to every threshold amendment, whatever
-  its origin. Regression test: `tests/insights/stale-threshold-amendment.test.ts`.
 
 ## [0.1.0] - 2026-11-29
 

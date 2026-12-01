@@ -285,7 +285,8 @@ string cents rejected at every layer; over-limit adjustment rejected).
 ### T10 · Over-automation and automation bias
 
 *Controls:* straight-through only when routing is risk-based, the recommendation is approve, payout ≤ $5,000, grade ≥ 85,
-fraud score ≤ 0.25, no critical deviation and no missing information — decided by the assayer **and re-checked**
+fraud score ≤ 0.25 (the operator defaults; an accepted charter threshold amendment can only tighten them, and `/regulatory`
+prints the limits in force), no critical deviation and no missing information — decided by the Assayer **and re-checked**
 by the HITL gate (`CTRL-FOUR-EYES-HIGH-VALUE`, `src/core/hitl.ts`); `MERIDIAN_ROUTING_MODE=always_human` turns
 automation off; the reviewer sees the routing reasons and indicators; every human decision is compared with the agent
 recommendation in the Calibration Log, and disagreements become charter amendments

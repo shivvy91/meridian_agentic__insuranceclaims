@@ -289,7 +289,7 @@ The `/integrations` page shows the integrations, the deployments, and the **Run 
 
 | Route | Auth | Does |
 |---|---|---|
-| `GET /api/ops/check` | open | Returns the latest stored report (it runs a first one if none exists). `?fresh=1` runs a new check and needs the admin token. |
+| `GET /api/ops/check` | open | Returns the latest stored report. Outside production it runs a first one if none exists; on a production deployment it returns `{ "report": null, "fresh": false }` instead, so an anonymous read never writes. `?fresh=1` runs a new check and needs the admin token. |
 | `POST /api/ops/check` | admin | Runs a new check. The report is stored and audited as `ops.check`. |
 | `POST /api/ops/deploy` | admin | Body `{ "target": "preview" \| "production", "reason": "…" }` (reason 1–500 characters). Returns 202 with `{ deployment, message }`. |
 | `GET /api/ops/deployments` | open | Recent deployments, newest first. In-flight ones are polled once per request. |
@@ -302,7 +302,7 @@ The `/integrations` page shows the integrations, the deployments, and the **Run 
 | Data directory writable | a probe file cannot be written | running on Vercel (the store is ephemeral) |
 | Stripe / Salesforce / Email / Vercel deploy API | a live adapter is missing settings it needs (for example `STRIPE_API_VERSION`, or a non-https Salesforce URL) | an integration is opted in without credentials, config and adapter disagree, live email is not redirected or uses an `.example` sender, `STRIPE_WEBHOOK_SECRET` is missing, or `VERCEL_GIT_REPO` is missing |
 | LLM mode | n/a | `MERIDIAN_LLM_MODE=llm` without `ANTHROPIC_API_KEY` |
-| MDL-902 SLA backlog | (claims cannot be loaded) | any open claim has a clock past due *as of now*, listed with the claim id, clock and regulatory reference |
+| MDL-902 SLA backlog | (claims cannot be loaded) | any open claim has a clock past due *as of now*, listed with the claim id, clock and regulatory reference; a §7A decision clock extended by a timely §7B more-time notice is not counted |
 | Stuck claims | (claims cannot be loaded) | any claim is `failed`, or `in_progress` with no update for 15 minutes or more |
 | Vercel environment & CRON_SECRET | a production deployment has no `CRON_SECRET` | a preview deployment has no `CRON_SECRET` |
 | Admin API token | n/a | running on Vercel without `MERIDIAN_ADMIN_TOKEN` |
@@ -332,7 +332,7 @@ The defaults (mock adapters, simulated LLM) count as **pass**: they mean "operat
 1. `curl -i https://<your-domain>/api/cron/sla-sweep` returns **401**, which proves the secret is enforced. With `-H "Authorization: Bearer $CRON_SECRET"` it returns **200**.
 2. Project → Settings → **Cron Jobs** lists `/api/cron/sla-sweep` with `0 13 * * *`.
 3. Set the admin cookie (§6), then on `/integrations` click **Run ops check**. Expect no failures. On Vercel, expect the *Data directory writable* warning (§8).
-4. In a private window, open the Command Center: the KPIs, the review callout and the activity feed are populated, the read-only notice is at the top, and `/insights` shows the synthetic-cohort banner. Clicking **Load demo claims** there answers 401 (503 without `MERIDIAN_ADMIN_TOKEN`).
+4. In a private window, open the Command Center: the KPIs, the review callout and the activity feed are populated, the read-only notice is at the top, and `/insights` shows the synthetic-cohort banner. Clicking **Load demo claims** there is refused with 401 (503 without `MERIDIAN_ADMIN_TOKEN`), and the page says why in plain words.
 5. `/audit` shows the chain verification banner as **intact** (the snapshot's ledger is the same hash chain the build verified).
 6. In the build log, the `vercel-build` step prints `✓ showcase snapshot: … claims, … ledger events`.
 7. If Stripe is live: send a test event from the Stripe destination and check `/audit` for `payment.status_changed`.
@@ -369,9 +369,9 @@ A Vercel instance's store starts empty and dies with the instance ([section 8](#
 
 ### What a visitor sees
 
-- Every page populated: the Command Center (KPIs, the review callout, the activity feed), about 70 claim files with their letters, payouts and CRM records, the review queue, the audit ledger (verified), the Process Charter with its Calibration Log and amendments, AI Ops, and all six Process Insights pages.
+- Every page populated: the Command Center (KPIs, the review callout, the Latest activity feed, where cohort events show their simulated date while that clock is ahead of the real one), about 70 claim files with their letters, payouts and CRM records, the review queue, the audit ledger (verified; it says that cohort events carry the simulated clock, one tick a day at 12:00 UTC, so their order is the ledger sequence), the Process Charter with its Calibration Log and amendments, AI Ops, and all six Process Insights pages.
 - The synthetic-cohort banner on the insight pages, exactly as locally: the history is authored (scripted reviewers, planted late reviews and payout reversals), and the views demonstrate the measurements, not findings.
-- On a production deployment, without an admin session, a small notice above every page: this is a read-only public demo on synthetic data, actions need an admin session, and the README quick start is how to try everything. Buttons stay visible; a refused action shows the API's own message (401, or 503 when no admin token is configured).
+- On a production deployment, without an admin session, a small notice above every page: this is a read-only public demo on synthetic data, the simulated clock's “today” (the cohort's last simulated day, or the real date once that has passed; ages and countdowns on synthetic claims count from it), actions need an admin session (or, with no admin token configured, are switched off), and the README quick start is how to try everything. Buttons stay visible; a refused action explains itself in plain words (the browser words the guard's 401 as an admin session being needed, and its 503 `admin_token_not_configured` as actions being switched off on a read-only deployment; API clients still get the JSON error).
 - Dates on synthetic claims read against the cohort's simulated clock, which starts on the build day and runs about seven weeks ahead (so a claim reads "received 3 weeks ago", not "in 34 days"). Claims an admin files on the site read against the real clock.
 
 ### How the snapshot is built

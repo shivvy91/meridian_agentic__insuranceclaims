@@ -597,7 +597,7 @@ no quotation, no statement, no prompt and no file content.
 
 | Action | Actor · category · mode | Detail keys | Written by |
 |---|---|---|---|
-| `cohort.seeded` | `system:proving-cohort` · `ops` · `system` | `generator`, `seed`, `waves`, `sample`, `claims`, `submitted`, `reviews`, `infoRequests`, `bettermentAdjustments`, `sweeps`, `sweepsSkipped`, `payoutReversals`, `lateReviews`, `leftOpen`, `crossClaimSignals`, `charterVersions`, `amendmentId`, `provingRunId`, `dayZero`, `endsAt`, `errors` (the exact count, even when the marker lists only 40) | `seedCohort` ([`src/insights/cohort/index.ts`](../src/insights/cohort/index.ts)) |
+| `cohort.seeded` | `system:proving-cohort` · `ops` · `system` | `generator`, `seed`, `waves`, `sample`, `claims`, `submitted`, `reviews`, `infoRequests`, `bettermentAdjustments`, `sweeps`, `sweepsSkipped`, `payoutReversals`, `lateReviews`, `leftOpen`, `awaitingInformation`, `crossClaimSignals`, `charterVersions`, `amendmentId`, `provingRunId`, `dayZero`, `endsAt`, `errors` (the exact count, even when the marker lists only 40) | `seedCohort` ([`src/insights/cohort/index.ts`](../src/insights/cohort/index.ts)) |
 | `charter.proving_run.completed` | `human:<requestedBy>` · `workflow` · `system` | `provingRunId`, `scenario` (`amendment` \| `what_if`), `proposalId` (amendment scenario), `changeKind`, `thresholdKey`, `from`, `to` (threshold changes), `charterVersion`, `measurable`, `notMeasurable` (`not_tightening` \| `no_evaluator`, when not measurable), `claims`; when measurable also `replayed`, `notReplayable`, `baselineMismatch`, `straightThroughBefore`, `straightThroughAfter`, `flipped`, `syntheticReplayed`; for an amendment with evidence claims `evidenceClaims`, `evidenceFlipped`, `evidenceAlreadyGated` | `runProvingRun` ([`src/insights/proving-actions.ts`](../src/insights/proving-actions.ts)) |
 | `charter.amendment.proving_cited` | `human:<reviewer>` · `decision` · `human` | `proposalId`, `provingRunId`, `scenario`, `charterVersion`, `measurable`, `claims`; when measurable also `replayed`, `notReplayable`, `baselineMismatch`, `straightThroughBefore`, `straightThroughAfter`, `flipped` | `citeProvingRun`, just before an acceptance is attempted, when a run for the amendment exists at the active charter version; once per reviewer and run. It is appended even when the acceptance is then refused as stale |
 | `charter.amendment.created` (origin `impact_study`) | `human:<proposedBy>` · `workflow` · `human` | `proposalId`, `origin`, `title`, `targetNode`, `changeKind` (`adjust_threshold`), `thresholdKey`, `from`, `to`, `evidenceClaims` (0), `charterVersion`; with a run also `provingRunId`, `flipped`, `replayed` | `proposeThresholdAmendment` |
@@ -647,8 +647,10 @@ stateDiagram-v2
 - **Extended (`extendedAt`).** If the decision cannot be made within the 21 days, a §7B "more time needed" notice sent *inside* the
   window stamps `extendedAt` on `decision_21d`. The clock stays `open`, is not breached at its due day, and is `met` when the written
   decision goes out. From then on the §7B 45-day status-letter cadence carries the timeliness obligation, and the compliance
-  evaluation judges whether the extension held (`DECISION_EXTENDED`, status-letter findings). With no such notice by the due day, the
-  clock breaches (compliance finding `DECISION_OVERDUE`, critical).
+  evaluation judges whether the extension held (`DECISION_EXTENDED`, status-letter findings). The review queue order, the dashboard's
+  next deadline and the ops SLA-backlog check skip an open extended decision clock for the same reason, and the claim file shows
+  "Extended by §7B notice on <date> · 45-day status letters govern". With no such notice by the due day, the clock breaches
+  (compliance finding `DECISION_OVERDUE`, critical).
 - **The SLA sweep.** `slaSweep(asOf)` refreshes statuses for every open claim without a communicated decision. It sends the §7B
   letter when the current cycle is due within 3 days (`STATUS_LETTER_LEAD_DAYS`) or overdue, and reports outstanding breaches. It runs
   daily through Vercel Cron, or on demand with a time-travel `asOf` (`POST /api/sla-sweep`).

@@ -19,8 +19,9 @@ page says so in a banner.
 ## What it shows
 
 - **A banner on every `/insights` page** while the cohort is in the store: "Synthetic cohort", the seed, the number of
-  synthetic claims, the simulated day range, the charter versions claims were graded under, the routing that was forced,
-  the number of duplicate / split-claim indicators, and two collapsible lists: *Planted effects* and *Notes and
+  synthetic claims, the simulated day range, the charter versions claims were graded under, the operator routing that was
+  forced while seeding (where the Process Charter in force sets a stricter threshold, the charter's applies), the number
+  of duplicate / split-claim indicators, and two collapsible lists: *Planted effects* and *Notes and
   limits*. With no cohort the banner renders nothing. In a mixed store it also says how many claims are not part of
   the cohort.
 - **`npm run cohort [-- --seed=7 --waves=2 --sample=N --no-sections]`** resets the data directory, seeds the cohort,
@@ -108,7 +109,8 @@ review they write starts its notes with "Scripted cohort review".
 | Verification recommends | The script does |
 |---|---|
 | deny | Deny, citing the exclusion on file, else the policy-period provision, else the insuring agreement |
-| investigate | In 60% of scripts ask for information first and decide 2 to 20 days later. The decision approves the payable amount (half of the scripts, and only when no high-severity indicator is on file) or denies under the Duties After Loss condition with reason code `DUTIES_AFTER_LOSS` |
+| investigate | The script clears the referral in half of the scripts, and only when a payable amount and no high-severity indicator are on file: it approves the payable amount at once, or (60% of scripts) after an information request and a 2 to 20 day wait. Otherwise it requests information under the Duties After Loss condition (reason code `DUTIES_AFTER_LOSS_REQUEST`) and takes no further action: the claim waits, `info_requested`, while the daily sweep sends its §7B status letters. It never denies for unmet duties; the 60-day proof-of-loss window is longer than the cohort |
+| no verification result | Treated as a referral the script cannot clear: an information request, then the claim waits |
 | approve | Approve the recommended amount, except water or fire approvals above $2,500: 70% of scripts reduce them by 15% with reason code `BETTERMENT_REMOVED` |
 
 A $0.00 approval is written only for a covered loss within the deductible; otherwise the script denies in writing.
@@ -120,9 +122,10 @@ banner, and printed by the scripts.
 
 | Effect | Full cohort | Why it is there |
 |---|---|---|
-| Reviews held past the decision due date | 3 | SLA-breach deviations. See the outage note below |
+| Reviews held past the decision due date | 3 | SLA-breach deviations. See the outage note below. A held review decides at once where the table has a decision; a referral the script does not clear gets its information request late instead |
 | Straight-through payouts returned the day after payment and re-issued | 3 | Rework paths, through the real payout-update and re-issue path |
 | Claims left waiting at the human gate | 4 | Work in progress |
+| Referrals waiting for requested information | 18 (seed 7) | Uncleared referrals pend instead of being denied before the duty could lapse. The banner lists them and says how old the oldest request was on the last simulated day (45 days for seed 7) |
 | Betterment reductions | as scripted | Reviewer corrections, which create the Calibration Log amendment (an added control) |
 | Threshold amendment on day 13 | 1 | `cohort-owner` runs a what-if proving run on `routing.autoApproveLimitCents` at $2,500, files it as an impact-study amendment and accepts it, so wave B is graded under charter 1.1.0 and there are two version cohorts |
 
@@ -185,11 +188,14 @@ every event lies between day 0 and the last day.
 `tests/insights/cohort.test.ts`: the generator; the input guard (a hostile dataset with a relabelled holdout case and
 a blind-tagged case is filtered); plan determinism, wave structure, collision-free scheduling over 60 seeds, slots,
 outage windows and the amendment day; every row of the reviewers' table, checked against the real review validator,
-including oversized and hostile claim text; holding a review past its clock; option validation; the four
+including oversized and hostile claim text; that a referral the script does not clear is asked for information and never
+denied for unmet duties, and that its proof-of-loss window equals the compliance check's; that claims verification did
+not refer keep the outcomes they had before that change; holding a review past its clock; option validation; the four
 live-integration refusals with the store left untouched; the marker (including malformed markers, which are treated
-as absent); a sampled cohort seeded twice into separate stores; timestamps inside the simulated range; the five
-completed-path shapes in the ledger; the forced offline configuration under a hostile parent configuration; the
-amendment step applied and skipped; the frame components; and the demo section.
+as absent); a sampled cohort seeded twice into separate stores; timestamps inside the simulated range; at least four
+distinct completed-path shapes in the ledger, and the open information-request loops; the forced offline configuration
+under a hostile parent configuration; the amendment step applied and skipped; the frame components; and the demo
+section.
 
 `tests/insights/cohort.routes.test.ts`: the admin guard, body validation (unknown keys are rejected), status mapping,
 409 for each live integration through the real guard, one end-to-end seeding through the route, and the status route.

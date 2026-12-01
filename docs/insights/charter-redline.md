@@ -179,9 +179,9 @@ is applied in one place.
 
 ## What it cannot tell you
 
-- **Before and after are different claims.** The two cohorts differ in claim mix (loss types, amounts, channels). A
-  difference between them is not the effect of the charter change alone, and "compared" means only that both cohorts
-  are large enough to print rates for.
+- **Before and after are different claims.** The two cohorts can differ in claim mix (loss types, amounts, channels),
+  so a difference between them need not be the effect of the charter change alone, and "compared" means only that both
+  cohorts are large enough to print rates for.
 - **The usual verdict is insufficient data, and that is the correct output.** With one version bump on live data the
   newer cohort may be a single claim. Nothing is extrapolated from it.
 - **Only two kinds of change exist** (`add_control`, `adjust_threshold`). Nothing can be removed or reordered through

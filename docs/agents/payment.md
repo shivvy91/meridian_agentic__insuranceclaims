@@ -28,7 +28,8 @@ webhook settles the payout asynchronously.
   `payoutMethodId`, `outboundPaymentId`, `amountCents`, `currency: "usd"`, `status` (`PayoutStatus`), `idempotencyKey`, `createdAt`,
   `updatedAt`, `failureReason?`, `statementDescriptor`, `attempt?`, and `previousAttempts?` (earlier failed, returned or canceled attempts).
 - Claim status `paid` once the payout is `posted`.
-- One `payment_confirmation` letter, through `sendCommunication`.
+- One `payment_confirmation` letter per posted payout, through `sendCommunication`. A payout re-issued after the bank returned the
+  earlier one gets a letter titled "Payment re-sent" that names the returned payment (reference and return date).
 - On a failed payout, a `PAYOUT_<STATUS>` compliance finding (severity warning).
 
 ## How it works
@@ -49,7 +50,9 @@ webhook settles the payout asynchronously.
    - `processing` (normal for live ACH) → the step **waits** ("settlement pending"). The claim stays `approved` and open until the
      Stripe webhook settles it and resumes the run.
    - `failed`, `returned` or `canceled` → finding, plus a `failed` step with the provider's reason.
-5. **Confirmation.** The payment confirmation letter goes out once the payout is issued (posted or processing), never twice.
+5. **Confirmation.** The payment confirmation letter goes out once per posted payout, never twice for the same payout
+   (`paymentConfirmationSent`). A re-issue after a bank return gets its own letter, titled "Payment re-sent", which says the earlier
+   payment (reference, return date) was returned and that this payment replaces it, so the claimant has not been paid twice.
 6. **Webhooks settle later.** `POST /api/webhooks/stripe` → `applyPayoutUpdate`, with forward-only transitions
    (`isAllowedPayoutTransition`, used by both the status poll and `applyPayoutUpdate` in [`src/core/runtime.ts`](../../src/core/runtime.ts)).
 7. **Re-issue.** After a failed, returned or canceled payout, the next `advance()` re-issues it as a new attempt under the next

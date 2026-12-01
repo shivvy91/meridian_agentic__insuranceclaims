@@ -136,7 +136,7 @@ way is labelled `simulated (rule-based extractor)` with a note. A client that th
 
 ## Metrics it influences
 
-`avgGradeScore` (the headline grade per claim: latest final, else latest of any stage), the `straightThroughRate` (through routing),
+`avgGradeScore` (the headline grade per claim: latest final, else latest of any stage), the `straightThroughRate` (through routing; a share of decided claims),
 the `humanAgreementRate` (through Calibration Log entries), and the conformance heatmap on `/charter`.
 
 ## Audit events

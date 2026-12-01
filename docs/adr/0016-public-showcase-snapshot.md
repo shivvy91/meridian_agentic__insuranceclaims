@@ -46,14 +46,19 @@ store, and a durable database would contradict "clone and run offline".
      tests and scripts keep their isolated stores.
 3. **Say it is read-only.** On a production deployment (`isProductionDeployment`, the admin guard's own test), a visitor without a valid
    admin session sees a small notice above every page ([`src/components/ShowcaseNotice.tsx`](../../src/components/ShowcaseNotice.tsx)):
-   a read-only public demo on synthetic data; actions need an admin session; run it locally (the README quick start) to try everything.
-   Admin-session visitors do not see it. Buttons stay visible and their refusals explain themselves (401 or 503), rather than adding a
-   second, client-side notion of who may act.
+   a read-only public demo on synthetic data, with the simulated clock's “today” named; actions need an admin session (switched off
+   when no token is configured); run it locally (the README quick start) to try everything. Admin-session visitors do not see it.
+   Buttons stay visible and their refusals explain themselves: [`src/lib/api-client.ts`](../../src/lib/api-client.ts) words the
+   guard's 401 and its 503 `admin_token_not_configured` for the visitor, rather than adding a second, client-side notion of who may
+   act. An anonymous `GET /api/ops/check` on a production deployment never runs a check (it answers `{ report: null, fresh: false }`
+   when none is stored), so a visitor's read writes no report and no ledger event.
 4. **Measure synthetic dates on the cohort's clock.** The cohort is forward-dated: day 0 is the build day and it runs about seven weeks
    ahead. Operational pages (Command Center, claims, review queue, claim file) take "now" per claim from
    [`src/lib/display-clock.ts`](../../src/lib/display-clock.ts): a synthetic claim, and its ledger events, read against
-   `insightsAsOf` (the later of the wall clock and the cohort's end); every other claim reads against the wall clock. The SLA sweep
-   itself keeps the wall clock.
+   `insightsAsOf` (the later of the wall clock and the cohort's end); every other claim reads against the wall clock. On the Command
+   Center's Latest activity feed, an event measured from a simulated present ahead of the wall clock shows its date (for example
+   "Jan 20, 2027") instead of an age, and `/audit` says that cohort events carry the simulated clock, one tick a day at 12:00 UTC.
+   The SLA sweep itself keeps the wall clock.
 
 ## Consequences
 
@@ -98,7 +103,8 @@ store, and a durable database would contradict "clone and run offline".
 - [`scripts/build-showcase.ts`](../../scripts/build-showcase.ts): `buildShowcase`
 - [`src/core/showcase.ts`](../../src/core/showcase.ts): `hydrateFromShowcase`, `showcaseSettings`, `isStoreEmpty`, `readShowcaseManifest`
 - [`src/core/runtime.ts`](../../src/core/runtime.ts): `getMeridian`
-- [`src/components/ShowcaseNotice.tsx`](../../src/components/ShowcaseNotice.tsx), [`src/app/layout.tsx`](../../src/app/layout.tsx)
+- [`src/components/ShowcaseNotice.tsx`](../../src/components/ShowcaseNotice.tsx), [`src/app/layout.tsx`](../../src/app/layout.tsx), [`src/lib/api-client.ts`](../../src/lib/api-client.ts)
+- [`src/app/api/ops/check/route.ts`](../../src/app/api/ops/check/route.ts)
 - [`src/lib/display-clock.ts`](../../src/lib/display-clock.ts)
 - [`next.config.ts`](../../next.config.ts), [`vercel.json`](../../vercel.json), `package.json` (`vercel-build`)
 - Tests: [`tests/core/showcase.test.ts`](../../tests/core/showcase.test.ts), [`tests/ui/showcase.smoke.test.ts`](../../tests/ui/showcase.smoke.test.ts), [`tests/ui/display-clock.test.ts`](../../tests/ui/display-clock.test.ts)

@@ -155,7 +155,11 @@ exits non-zero if any claim misses its expected path or the ledger fails verific
   Nothing arrives, so on **day 61** — after the 60-day proof-of-loss window — the reviewer **denies in writing, citing
   "HO-3 Section I — Conditions: Duties After Loss"**, and the letter quotes that provision (§7A). The payment step is
   skipped. (An earlier version denied on day 0, the same minute documents were requested; the domain review flagged
-  that as an unfair-claims-practice pattern, and the flow was fixed.)
+  that as an unfair-claims-practice pattern, and the flow was fixed.) The Proving Cohort now follows the same rule: a
+  referral the scripted reviewer does not clear is asked for information and left waiting, never denied inside the
+  cohort. The compliance agent also flags any denial resting on Duties After Loss that came with no prior written
+  request, or 60 days or fewer after the first one, as `DENIAL_BEFORE_DUTY_LAPSED` (warning); this day-61 denial raises
+  none.
 
 ### 4. Hail on a lapsed auto policy (Kentucky): the agents and the human agree
 
@@ -318,7 +322,7 @@ against stable interfaces before the others existed.
 The second phase added [Process Insights](insights/README.md): nine features over the same governed record. They
 are process-mining measurements of the agents' runs, a replay of past routing before a charter change, documents
 generated from a charter version, and a Sourcebook that drafts findings from pasted documents. This section covers
-how the phase was designed and built, what the first full cohort run produced, what the reviews found, and what was
+how the phase was designed and built, what the full cohort run produces, what the reviews found, and what was
 left out on purpose.
 
 ### A design grounded in research that could only be read as excerpts
@@ -359,24 +363,26 @@ features in parallel. Each package owned disjoint files and shipped its own test
 wired the sidebar, the demo sections, `npm run cohort` and an end-to-end test. Usage limits interrupted the build
 several times, and each time it resumed from the plan, the notes and the build reports kept on disk, not from memory.
 
-### The first full cohort run
+### The full cohort run
 
-*From `npm run cohort` (seed 7, two waves) during integration on 2026-11-30. A re-run after the correctness fixes
-gave the same figures, plus the proving-run note described below.*
+*From `npm run cohort` (seed 7, two waves) on 2026-12-01. The first run, during integration on 2026-11-30, and the
+re-run after the correctness fixes denied the 18 referrals the script did not clear under Duties After Loss
+(29 denials, 4 claims waiting). The cohort now asks for information and leaves them waiting (see the jewelry theft
+above), which changed the review, gate, Trace Register, path, dwell, driver and ledger figures below.*
 
 | Measure | Result |
 |---|---|
-| Seeding | 70 claims, 58 scripted reviews, 41 daily SLA sweeps, 3 payout reversals, 59.5 s |
-| Gate outcomes | 19 straight-through, 13 approved by a reviewer, 5 adjusted, 29 denied, 4 still waiting; 11 had an information request first |
-| Trace Register | 1,453 events; all 70 cases ledger-backed |
-| Worked Paths | 7 variants. Most common path among closed claims: 20 of 66. One step order the charter does not declare, `compliance_close → payment` (3 traversals): the three planted payout reversals |
-| Dwell | Automated processing time not measured (simulated clock). Review-gate dwell median 3.0 days, 90th percentile 21.0 days, over 47 decided waits |
-| Deviation Drivers | Reviewer overrides (5 of 47) lean towards recommended payouts over $5,000 (5 of 8 against 0 of 39): the planted betterment adjustments, recovered |
+| Seeding | 70 claims, 49 scripted reviews (29 decisions, 20 information requests), 41 daily SLA sweeps, 3 payout reversals, 49.4 s |
+| Gate outcomes | 19 straight-through, 13 approved by a reviewer, 5 adjusted, 11 denied, 22 still waiting (4 never reviewed; 18 referrals waiting for information requested under Duties After Loss); 20 had an information request first |
+| Trace Register | 1,300 events; all 70 cases ledger-backed |
+| Worked Paths | 7 variants; the largest is the 18 open information-request waits. Most common path among closed claims: 16 of 48 (tied with one other). One step order the charter does not declare, `compliance_close → payment` (3 traversals): the three planted payout reversals |
+| Dwell | Automated processing time not measured (simulated clock). Review-gate dwell median 3.0 days, 90th percentile 22.0 days, over 29 decided waits |
+| Deviation Drivers | Reviewer overrides (5 of 29) lean towards recommended payouts over $5,000 (5 of 6 against 0 of 23): the planted betterment adjustments, recovered |
 | Proving Run | What-if, straight-through limit $2,500 → $1,250: 10 of 16 straight-through claims would have gone to a person; 70 of 70 replayed, 0 baseline mismatches. The betterment `add_control` amendment: not measurable by replay |
 | Version Cohorts | v1.0.0 against v1.1.0, 35 graded claims each: straight-through 11 of 35 (31%) against 8 of 35 (23%). Proving run PRV-001 had predicted 3 of 11 would go to a person. Wave B repeats wave A's inputs, so this agreement is expected by construction |
 | Charter Dossier | v1.2.0 stamped final: 15 checks, none failing, 3 warnings; 16 controls, 9 replayed, 7 declared-only |
 | Sourcebook | 2 synthetic documents; the rule-based extractor kept 21 findings (19 new, 2 already covered by existing controls) and rejected 1 (invalid step). One was filed as `AMD-SRC.INTAKE-001` and left proposed |
-| Ledger | 3,592 events, hash chain intact |
+| Ledger | 3,285 events, hash chain intact (the showcase snapshot built by `npm run vercel-build` holds 3,280) |
 
 These numbers show that the measurements work end to end on 70 claims and that the views recover what was planted.
 They say nothing about real claims. The reviewer behaviour is authored, and every planted effect is listed in the
@@ -410,8 +416,8 @@ It also fixed three smaller issues, each with a regression test. A cohort with m
 own reader rejected (errors are now capped at 40 listed plus a count). The event-log summary sorted charter versions
 as text (it now uses semver order). A seeding failure after the store was wiped left synthetic claims with no cohort
 label (a provisional marker is now written right after the wipe). The review also recomputed figures that looked
-inconsistent at first sight and found them correct, for example payment showing 40 runs but 69 waits, because a
-skipped payment still records a start. The security review's hardening tests are in
+inconsistent at first sight and found them correct, for example payment showing 40 runs but 69 waits in that run
+(51 waits now), because a skipped payment still records a start. The security review's hardening tests are in
 `tests/insights/review-security.*.test.ts` and `tests/redteam/insights-sourcebook-hardening.test.ts`.
 
 ### What was deliberately left out, and why

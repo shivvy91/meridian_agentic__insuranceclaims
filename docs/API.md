@@ -66,6 +66,10 @@ Four mechanisms, each scoped to particular routes.
    On a production deployment (`VERCEL_ENV=production` or `MERIDIAN_DEPLOYMENT=production`), or with any integration live
    (`MERIDIAN_LIVE_INTEGRATIONS`), the guard **fails closed** with 503 `admin_token_not_configured` (`adminTokenMandatory`).
 
+The dashboard's buttons word the guard's 401 (an admin session is needed) and its 503 `admin_token_not_configured` (this
+deployment is read-only) as plain messages ([`src/lib/api-client.ts`](../src/lib/api-client.ts)); API clients get the JSON body,
+codes and headers described above.
+
 Read-only `GET` routes are not guarded, except `GET /api/ops/check?fresh=1` and the two Sourcebook reads that return pasted
 document text (`GET /api/sourcebook/sources?include=text`, `GET /api/sourcebook/drafts?include=text`). Put the deployment behind
 platform access protection if the data must not be visible.
@@ -141,7 +145,7 @@ POC mode: a mock rail, no admin token, and not production. See the [route](#post
 | POST | [`/api/demo/seed`](#post-apidemoseed) | admin | Load the five demo scenarios |
 | POST | [`/api/demo/reset`](#post-apidemoreset) | admin | Wipe all data |
 | POST | [`/api/demo/cohort`](#post-apidemocohort) | admin | Reset the store and seed the synthetic Proving Cohort (409 unless every integration is mock) |
-| GET | [`/api/ops/check`](#get-apiopscheck) | open (`?fresh=1`: admin) | Latest ops report (runs one if none) |
+| GET | [`/api/ops/check`](#get-apiopscheck) | open (`?fresh=1`: admin) | Latest ops report (outside production, runs one if none) |
 | POST | [`/api/ops/check`](#post-apiopscheck) | admin | Run a fresh ops check |
 | POST | [`/api/ops/deploy`](#post-apiopsdeploy) | admin | Trigger a Vercel deployment (production is gated) |
 | GET | [`/api/ops/deployments`](#get-apiopsdeployments) | open | Recent deployments |
@@ -282,7 +286,8 @@ curl -s "$BASE/api/claims/CLM-2026-000001/audit-pack?inline=1" | jq '.chainProof
 
 ### GET /api/review-queue
 
-Claims with status `awaiting_human` or `info_requested`, ordered by their earliest running regulatory deadline, then by creation time.
+Claims with status `awaiting_human` or `info_requested`, ordered by their earliest running regulatory deadline (an open §7A decision
+clock extended by a timely §7B more-time notice does not count; its 45-day status-letter clock does), then by creation time.
 
 **200** `{ "count": number, "claims": ClaimRecord[] }`
 
@@ -877,7 +882,8 @@ mode, configured, detail, missingEnv[] }`. In `llm` mode the `anthropic` detail 
 
 ### GET /api/metrics
 
-**200** `{ "metrics": DashboardMetrics }`: `totalClaims`, `byStatus` (every `ClaimStatus`), `straightThroughRate`, `avgGradeScore`,
+**200** `{ "metrics": DashboardMetrics }`: `totalClaims`, `byStatus` (every `ClaimStatus`), `straightThroughRate`
+(`straightThroughClaims` / `decidedClaims`; 0 when nothing is decided), `straightThroughClaims`, `decidedClaims`, `avgGradeScore`,
 `humanAgreementRate`, `slaMetRate`, `openSlaClocks`, `totalPaidCents` (posted payouts only), `ledgerOk`.
 Computed by `computeMetrics` ([`src/core/metrics.ts`](../src/core/metrics.ts)).
 
@@ -891,6 +897,8 @@ Ledger ([`src/core/telemetry.ts`](../src/core/telemetry.ts)).
   percentiles, models), `fallbackReasons`, `fallbackCategories`, `byAgent`, `byTask`, `byClaim`, `letterOpenings` and `cost`.
 - `cost` is non-null only when `MERIDIAN_LLM_INPUT_USD_PER_MTOK` and `MERIDIAN_LLM_OUTPUT_USD_PER_MTOK` are set. The code knows no model prices.
 - Calls simulated by configuration are counted as `offline`, not as fallbacks, so `fallbackRate` is `null` in a fully offline run.
+- `quality.decided` (`claims`, `straightThrough`, `straightThroughRate`) is the AI Operations Straight-through tile: a share of decided
+  claims, the same figure as `/api/metrics`. `quality.routing.straightThroughRate` remains a share of routed claims (pre-decision grade).
 
 ## Compliance
 
@@ -982,10 +990,11 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 
 ### GET /api/ops/check
 
-Returns the latest stored ops report. If none exists, it runs a first one. `?fresh=1` (or any value other than `0` or `false`) runs a
-new check, and is **admin**-guarded.
+Returns the latest stored ops report. If none exists, it runs a first one outside production; on a production deployment it returns
+`report: null` and runs nothing, so an anonymous read writes no report and no `ops.check` event. `?fresh=1` (or any value other than
+`0` or `false`) runs a new check, and is **admin**-guarded.
 
-**200** `{ "report": OpsReport, "fresh": boolean }`. `OpsReport` = `{ id, at, checks: { name, status: "pass" | "warn" | "fail", detail }[], summary, mode, deployment? }`
+**200** `{ "report": OpsReport | null, "fresh": boolean }`. `OpsReport` = `{ id, at, checks: { name, status: "pass" | "warn" | "fail", detail }[], summary, mode, deployment? }`
 ([ops agent card](agents/ops.md)).
 
 ### POST /api/ops/check

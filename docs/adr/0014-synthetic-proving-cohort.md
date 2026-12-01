@@ -39,13 +39,17 @@ misleading.
    case reaches the plan (AGENTS invariant 10: evals are not tuning targets).
 3. **Everything that would look like a finding is authored, listed and labelled.** The plan's effects are written into
    `CohortStatus.plantedEffects` and shown on every `/insights` page in a banner, in the terminal output and in the docs:
-   - two scripted reviewers follow a fixed decision table (deny on a deny recommendation; on an investigate referral, ask for
-     information first in 60% of scripts, then approve or deny under the Duties After Loss condition; otherwise approve);
-   - review delays are drawn from the generator (0 to 4 days, 2 to 20 days after an information request);
+   - two scripted reviewers follow a fixed decision table (deny on a deny recommendation; on an investigate referral, approve the
+     payable amount when the script clears it, after an information request in 60% of those scripts, and otherwise request
+     information under the Duties After Loss condition and leave the claim waiting for it, never denying for unmet duties;
+     otherwise approve);
+   - review delays are drawn from the generator (0 to 4 days to a first action, 2 to 20 days from an information request to the
+     follow-up);
    - 70% of water or fire approvals above $2,500 are adjusted down 15% with `BETTERMENT_REMOVED`, which is what creates the
      Calibration Log amendment;
-   - 3 reviews are held past the decision due date, 3 straight-through payouts are returned the next day and re-issued, and 4 claims
-     are left waiting at the gate;
+   - 3 reviews are held past the decision due date, 3 straight-through payouts are returned the next day and re-issued, 4 claims
+     are left waiting at the gate, and the referrals the script does not clear (18 for seed 7) wait for the information requested (none is
+     denied for unmet duties: the 60-day proof-of-loss window is longer than the cohort's simulated span);
    - wave B repeats wave A's inputs.
 4. **SLA breaches are planted by a scripted sweep outage, and the outage is disclosed.** The daily sweep would otherwise send the
    §7B "more time needed" notice before a held review's decision deadline, which extends the clock and prevents the breach the plan
@@ -66,12 +70,12 @@ misleading.
 
 **Positive**
 
-- Every insights view has enough history to show its mechanism. From `npm run cohort` on 2026-11-30 (seed 7, identical figures in
-  three runs that day): 70 claims, 58 scripted reviews, 41 daily sweeps and 3 payout reversals in 54 to 64 seconds; 3,592 ledger
-  events, hash chain intact; 1,453 Trace Register events and 7 path variants; at the gate 19 of 70 straight-through, 13 approved,
-  5 adjusted and 29 denied by a reviewer, 4 still waiting, 11 with an information request first; gate dwell median 3.0 days, p90
-  21.0 days over 47 decided waits; 3 SLA breaches and 3 rework claims, exactly the planted ones; two charter versions with 35 graded
-  claims each.
+- Every insights view has enough history to show its mechanism. From `npm run cohort` on 2026-12-01 (seed 7): 70 claims, 49
+  scripted reviews (29 decisions and 20 information requests), 41 daily sweeps and 3 payout reversals, seeded in 49.4 seconds;
+  3,285 ledger events, hash chain intact; 1,300 Trace Register events and 7 path variants; at the gate 19 of 70 straight-through,
+  13 approved, 5 adjusted and 11 denied by a reviewer, 22 still waiting (4 never reviewed, 18 waiting for requested information),
+  20 with an information request first; gate dwell median 3.0 days, p90 22.0 days over 29 decided waits; 3 SLA breaches and 3
+  rework claims, exactly the planted ones; two charter versions with 35 graded claims each.
 - It runs real code. The cohort exercises the same orchestrator, gate, Calibration Log, sweep, payout webhook path and governance
   as a live claim, so a defect in those paths shows up in the cohort. In the same run a what-if proving run (`PRV-003`) replayed
   70 of 70 claims with no baseline mismatch: the stored routing reproduced for every claim.
