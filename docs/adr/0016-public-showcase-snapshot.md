@@ -27,6 +27,8 @@ store, and a durable database would contradict "clone and run offline".
    - seeds the Proving Cohort (default seed; the same plan as `npm run cohort -- --no-sections`);
    - loads both Sourcebook samples, drafts both, and files one control finding that is not a deadline as a proposed amendment;
    - records a proving run on an open amendment (a proposed threshold change when one exists, else the filed finding);
+   - records a what-if proving run that halves the straight-through limit, so the Proving Runs page has a measurable result
+     (a what-if that is not measurable fails the build);
    - verifies the ledger, then writes each collection file plus `showcase.json` (byte count and sha256 per file, ledger event count
      and head hash, cohort day range) into `showcase/`.
 
@@ -65,8 +67,10 @@ store, and a durable database would contradict "clone and run offline".
 **Negative**
 
 - Every instance starts from the same snapshot and diverges from there: what an admin does on one instance is invisible to the others
-  and lost on recycle. This is ADR 0012's per-instance store, made visible.
-- The build takes about a minute longer, and each server function carries about 10 MB of JSON.
+  and lost on recycle. Vercel can also serve pages and API routes from separate functions, each with its own copy, so an admin's
+  change through one route can be missing from a page another function serves. This is ADR 0012's per-instance store, made visible.
+- The build takes about three minutes longer on Vercel's standard build machine (about one on a laptop), and each server function
+  carries about 10 MB of JSON.
 - **Time.** The daily cron on a hydrated instance sweeps as of the real clock. While the deployment is younger than the cohort's
   simulated span (about seven weeks from the build day), the cohort's running clocks are all due later, so it changes no claim and
   sends nothing. On an older deployment the sweep treats the open cohort claims like any other open claim: it records their breaches

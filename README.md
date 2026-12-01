@@ -6,6 +6,7 @@
 
 **Agentic insurance-claims adjudication — AI agents executing a governed process, graded on every run, with humans in the loop and a tamper-evident audit trail.**
 
+[![Live demo](https://img.shields.io/badge/live_demo-read--only_showcase-000000?logo=vercel)](https://meridian-agentic-insuranceclaims.vercel.app)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)
 ![Claude API](https://img.shields.io/badge/Claude_API-structured_outputs-d97757)
@@ -169,13 +170,14 @@ The model counts calendar days; states adopt variants. Non-model profiles (DE, K
 
 ## Going live
 
-Live demo: <add the Vercel URL>
+**Live demo:** [meridian-agentic-insuranceclaims.vercel.app](https://meridian-agentic-insuranceclaims.vercel.app) (read-only, synthetic data, rebuilt on every push to `main`)
 
 The Vercel deployment is a **read-only public showcase**: its build (`npm run vercel-build`) seeds the Proving Cohort and
 some Sourcebook and Proving Run activity into a snapshot, and each fresh instance copies it into its empty store, so
 every page, Process Insights included, is populated with synthetic data. Visitors without an admin session see a
 read-only notice; the owner signs in with `MERIDIAN_ADMIN_TOKEN` to act. Set `CRON_SECRET` and `MERIDIAN_ADMIN_TOKEN`
-(and optionally `MERIDIAN_PUBLIC_BASE_URL`) in Production. Details: [docs/DEPLOY_VERCEL.md § 14](docs/DEPLOY_VERCEL.md#14-public-showcase)
+(and optionally `MERIDIAN_PUBLIC_BASE_URL`) in Production, and set Vercel Authentication to *Only Preview Deployments* so the
+production domain is public. Details: [docs/DEPLOY_VERCEL.md § 14](docs/DEPLOY_VERCEL.md#14-public-showcase)
 and [ADR 0016](docs/adr/0016-public-showcase-snapshot.md).
 
 Every integration defaults to mock. A live adapter is used only when its credentials are set **and** it is listed in

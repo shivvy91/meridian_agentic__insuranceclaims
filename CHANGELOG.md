@@ -78,9 +78,10 @@ simulation like every other task.
 A production deployment is now a populated, read-only public showcase instead of an empty dashboard.
 - **Deploy-time snapshot** (`scripts/build-showcase.ts`, `npm run vercel-build`, pinned in `vercel.json`): in a throwaway
   store, with the simulated LLM and mock integrations forced, it seeds the Proving Cohort, drafts both Sourcebook
-  samples, files one control finding that is not a deadline, records a proving run on an open amendment, verifies the
-  ledger, and writes the collection files plus a manifest (sizes, sha256, ledger head) to `showcase/` (gitignored).
-  About a minute and 10 MB; it exits 1, failing the deployment, on any seeding error or a ledger that does not verify.
+  samples, files one control finding that is not a deadline, records a proving run on an open amendment and a
+  measurable what-if on the straight-through limit, verifies the ledger, and writes the collection files plus a manifest
+  (sizes, sha256, ledger head) to `showcase/` (gitignored). About a minute locally (about three on Vercel's build
+  machine) and 10 MB; it exits 1, failing the deployment, on any seeding error or a ledger that does not verify.
   `npm run build` is unchanged.
 - **Hydration on first use** (`src/core/showcase.ts`, called by `getMeridian()`): copies the snapshot into an empty data
   dir before the store opens. It never overwrites data, checks every file against the manifest first, renames staged

@@ -61,7 +61,7 @@ npm run build
 2. Leave the detected settings alone:
    - **Framework Preset:** Next.js. It is auto-detected, and `vercel.json` also pins `"framework": "nextjs"`.
    - **Root Directory:** the repository root, where `package.json` and `vercel.json` live.
-   - **Build / Install / Output:** use the defaults. Vercel runs `npm install` (or `npm ci`, because `package-lock.json` is present), then the build command that `vercel.json` pins: `npm run vercel-build`, which builds the showcase snapshot (about a minute) and then runs `next build`. Do not override the build command in the dashboard, or the deployment starts empty ([section 14](#14-public-showcase)).
+   - **Build / Install / Output:** use the defaults. Vercel runs `npm install` (or `npm ci`, because `package-lock.json` is present), then the build command that `vercel.json` pins: `npm run vercel-build`, which builds the showcase snapshot (about three minutes on Vercel's standard build machine) and then runs `next build`. Do not override the build command in the dashboard, or the deployment starts empty ([section 14](#14-public-showcase)).
 3. **Node.js version:** go to Project → Settings → Build and Deployment → Node.js Version and choose **22.x**. Vercel also reads `engines.node` from `package.json`.
 4. **Add environment variables before the first deploy** ([section 4](#4-environment-variables)). For a public deployment, set at least `CRON_SECRET` and `MERIDIAN_ADMIN_TOKEN` for Production.
 5. Click **Deploy**. When the build finishes, open the deployment URL: the Command Center, the claims, the review queue and Process Insights are already populated from the showcase snapshot, and a visitor without an admin session sees the read-only notice.
@@ -381,18 +381,23 @@ A Vercel instance's store starts empty and dies with the instance ([section 8](#
 1. seeds the Proving Cohort (the same as `npm run cohort -- --no-sections`, default seed);
 2. loads the two Sourcebook sample documents and drafts both;
 3. files one control finding that is not a deadline as a proposed amendment (nothing is accepted);
-4. records a proving run on an open amendment;
+4. records a proving run on the filed amendment, then a what-if proving run that halves the straight-through limit (a what-if that is not measurable fails the build);
 5. verifies the ledger, then writes every collection file and `showcase.json` (byte counts, sha256 per file, the ledger's event count and head hash) into `showcase/`.
 
-It takes about a minute and writes about 10 MB. Any seeding error, refused step or broken ledger exits 1 and fails the deployment. The snapshot is reproducible for a seed apart from event ids, hashes and dates, which follow the build day. `showcase/` is gitignored; `next.config.ts` ships it with every server function (`outputFileTracingIncludes`). A plain `npm run build` (CI, local) does not build it. Try it locally with `npm run vercel-build && npm start`.
+It takes about a minute on a laptop and about three on Vercel's standard 2-core build machine (about four for the whole build), and writes about 10 MB. Any seeding error, refused step or broken ledger exits 1 and fails the deployment. The snapshot is reproducible for a seed apart from event ids, hashes and dates, which follow the build day. `showcase/` is gitignored; `next.config.ts` ships it with every server function (`outputFileTracingIncludes`). A plain `npm run build` (CI, local) does not build it. Try it locally with `npm run vercel-build && npm start`.
 
 ### Per-instance behaviour
 
 - The first request on a fresh instance (`getMeridian()`) copies the snapshot into `/tmp/meridian` before the store is opened, **only if that store holds no data**. It never overwrites anything. Each file is checked against the manifest first; a mismatch copies nothing.
 - It happens once per data dir. An exclusive marker file (`.showcase-hydration`) makes concurrent cold starts copy once (the others wait for it), and a store an admin has reset stays empty on that instance.
 - The copied ledger is the same hash chain the build verified, so `/audit` reports it intact. What an admin does afterwards appends to that instance's copy only: other instances, and the next instance, start again from the snapshot.
+- Vercel can serve pages and API routes from separate functions, each with its own `/tmp`, so each hydrates its own copy (the runtime log shows one `showcase snapshot … copied` line per function instance). A read-only visitor cannot tell. For an admin it means a change made through one route can be missing from a page that another function serves: use the deployed site to show the populated views, and a local run to demonstrate actions end to end.
 - The daily cron sweep on a hydrated instance runs as of the real clock. While the deployment is younger than the cohort's simulated span (about seven weeks from the build day), the cohort's open clocks are all due after that, so it changes no claim and sends no letter. On an older deployment the sweep treats the open cohort claims like any other: it records their breaches and sends their status letters to the mock outbox (keep live email off on the showcase), and the ledger still verifies; redeploy to start again from a fresh snapshot. Each sweep appends one `compliance.sla_sweep` event, dated today, after events that carry the cohort's later simulated dates. Ledger order is by sequence, so that is expected, not tampering.
 - The sample policy book is rebuilt relative to each instance's start day, so a policy's displayed dates on an older snapshot drift by the days since the build. Redeploy to rebuild the snapshot; nothing else depends on it.
+
+### Making it publicly viewable
+
+Depending on the team's default, Vercel Deployment Protection can put a Vercel login in front of the production deployment as well as previews. For a public showcase, set **Settings → Deployment Protection → Vercel Authentication** to **Only Preview Deployments** (API: `ssoProtection.deploymentType: "preview"`). The production domain and production deployment URLs are then public; previews stay behind the login. Check from a private browser window that the production domain shows the app and not a Vercel login. Every page carries `robots: noindex, nofollow`, so search engines are asked not to list the demo.
 
 ### Acting as the owner
 
