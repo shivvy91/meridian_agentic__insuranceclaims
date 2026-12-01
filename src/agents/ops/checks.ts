@@ -350,6 +350,12 @@ export function vercelEnvCheck(config: AppConfig, env: OpsEnv): OpsCheck {
   };
 }
 
+/**
+ * The admin guard's rule (requireAdmin / adminTokenRequiredReason in src/app/api/_lib/http.ts), restated here so the
+ * detail can name the live integrations: with no token, a production deployment or any live integration refuses every
+ * mutating route (503); otherwise they are open. A local run with live integrations is not a deployment, so that case
+ * is worded by the integrations alone.
+ */
 export function adminTokenCheck(config: AppConfig, env: OpsEnv): OpsCheck {
   const name = CHECK_NAMES.adminToken;
   if (config.security.adminToken) return { name, status: "pass", detail: "MERIDIAN_ADMIN_TOKEN is set: mutating API routes require it (Bearer header or a signed admin session cookie)." };
@@ -359,7 +365,7 @@ export function adminTokenCheck(config: AppConfig, env: OpsEnv): OpsCheck {
     return {
       name,
       status: "fail",
-      detail: `MERIDIAN_ADMIN_TOKEN is not set on a ${production ? "production deployment" : `deployment with live integrations (${live.join(", ")})`}: mutating API routes fail closed (503) until it is configured.`,
+      detail: `MERIDIAN_ADMIN_TOKEN is not set ${production ? "on a production deployment" : `and live integrations are enabled (${live.join(", ")})`}: mutating API routes fail closed (503) until it is configured.`,
     };
   }
   if (isSet(env, "VERCEL")) {

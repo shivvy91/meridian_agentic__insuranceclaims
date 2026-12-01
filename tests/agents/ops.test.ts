@@ -24,6 +24,7 @@ import { createLedger } from "@/core/ledger";
 import { extendDecisionClock, initComplianceState, markProofOfLoss, rearmStatusClock, refreshClockStatuses, satisfyClock } from "@/core/regulatory";
 import type { AuditEvent, ClaimRecord, ExecutionMode, OpsReport } from "@/core/types";
 import { createMockDeployClient } from "@/integrations/vercel";
+import { adminTokenRequiredReason } from "@/app/api/_lib/http";
 
 const T0 = new Date("2026-11-20T15:00:00.000Z");
 const DAY = 86_400_000;
@@ -273,6 +274,47 @@ describe("runOpsCheck", () => {
     expect(byName(configured, CHECK_NAMES.vercelEnv)).toMatchObject({ status: "pass" });
     expect(byName(configured, CHECK_NAMES.adminToken)).toMatchObject({ status: "pass" });
     expect(JSON.stringify(configured)).not.toMatch(/cron-secret-value|admin-token-value/);
+  });
+
+  it("says mutating routes are open only where the admin guard leaves them open, and refused wherever it requires a token", async () => {
+    const mocked = (c: AppConfig) => {
+      for (const id of ["stripe", "salesforce", "email", "vercel"] as const) c[id].live = false;
+    };
+    const liveEmail = (c: AppConfig) => {
+      mocked(c);
+      c.email.live = true;
+    };
+    const check = async (env: OpsEnv, configure: (c: AppConfig) => void) => {
+      const deps = makeDeps({ env, configure });
+      return { check: byName(await runOpsCheck(deps), CHECK_NAMES.adminToken), reason: adminTokenRequiredReason(deps.config, env) };
+    };
+
+    const local = await check({}, mocked);
+    expect(local.reason).toBeUndefined();
+    expect(local.check).toEqual({ name: CHECK_NAMES.adminToken, status: "pass", detail: "POC mode: MERIDIAN_ADMIN_TOKEN is not set, so mutating API routes are open (acceptable for local use only)." });
+
+    const preview = await check({ VERCEL: "1", VERCEL_ENV: "preview" }, mocked);
+    expect(preview.reason).toBeUndefined();
+    expect(preview.check).toMatchObject({ status: "warn", detail: expect.stringContaining("anyone who can reach this deployment can reset data") });
+
+    const showcase = await check({ VERCEL: "1", VERCEL_ENV: "production" }, mocked);
+    expect(showcase.reason).toBe("production");
+    expect(showcase.check).toMatchObject({ status: "fail", detail: "MERIDIAN_ADMIN_TOKEN is not set on a production deployment: mutating API routes fail closed (503) until it is configured." });
+
+    // A local run with live integrations is not a deployment: the detail names the integrations, not a deployment.
+    const localLive = await check({}, liveEmail);
+    expect(localLive.reason).toBe("live_integrations");
+    expect(localLive.check).toMatchObject({ status: "fail", detail: "MERIDIAN_ADMIN_TOKEN is not set and live integrations are enabled (email): mutating API routes fail closed (503) until it is configured." });
+
+    const previewLive = await check({ VERCEL: "1", VERCEL_ENV: "preview" }, liveEmail);
+    expect(previewLive.reason).toBe("live_integrations");
+    expect(previewLive.check.status).toBe("fail");
+
+    // Never "open" where the guard refuses, never "fail closed" where it allows.
+    for (const { check: c, reason } of [local, preview, showcase, localLive, previewLive]) {
+      expect(c.detail.includes("fail closed (503)")).toBe(reason !== undefined);
+      expect(/are open|anyone who can reach/.test(c.detail)).toBe(reason === undefined);
+    }
   });
 
   it("fails a live Stripe rail missing required settings and warns on risky live email", async () => {

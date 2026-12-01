@@ -11,7 +11,7 @@
  *
  * Pure: never mutates the claim (clocks are evaluated "as of", not refreshed).
  */
-import { isExtended, MDL_902 } from "@/core/regulatory";
+import { extensionHolds, extensionLapse, isExtended, MDL_902 } from "@/core/regulatory";
 import type { ClaimRecord, CommunicationRecord, ConformanceDeviation, ProcessCharter, SlaClock, SlaClockKey, StepId, StepState } from "@/core/types";
 import { calendarDaysLate, formatCents, isoDay, plural } from "./format";
 import { CONTROL_IDS, DEFAULT_ROUTING, charterStepOrder, controlHost, findNode } from "./charter";
@@ -274,31 +274,59 @@ const CLOCK_CONTROLS: Record<SlaClockKey, { control: string; step: StepId; name:
 
 /**
  * An unsatisfied clock is outstanding-breached when marked breached or (still open and) past due as of `asOf`.
- * A decision clock extended by a timely §7B more-time notice is not breached by its 21-day date — the 45-day
- * status-letter cadence governs it instead (mirrors refreshClockStatuses in src/core/regulatory.ts).
+ * A decision clock whose §7B extension holds (a timely more-time notice, and every status letter due since sent on
+ * time) is not breached by its 21-day date: the 45-day status-letter cadence governs it instead. Once a status letter
+ * is missed the extension has lapsed and the 21-day date binds again (extensionHolds in src/core/regulatory.ts, the
+ * judgment the compliance evaluation and every display of the clock make). `clocks` are all the claim's clocks.
  */
-export function clockOutstandingBreach(clock: SlaClock, asOf: Date): boolean {
+export function clockOutstandingBreach(clocks: readonly SlaClock[], clock: SlaClock, asOf: Date): boolean {
   if (clock.satisfiedAt || clock.status === "met" || clock.status === "not_applicable") return false;
-  if (isExtended(clock) && clock.status !== "breached") return false;
-  return clock.status === "breached" || new Date(clock.dueAt).getTime() < asOf.getTime();
+  if (clock.status === "breached") return true;
+  return !extensionHolds(clocks, clock, asOf) && new Date(clock.dueAt).getTime() < asOf.getTime();
+}
+
+/**
+ * A decision clock decided after its 21-day date under a §7B extension that had lapsed by the decision (a status letter
+ * missed): the decision was late, as the compliance evaluation reports (DECISION_LATE), although satisfyClock stored
+ * the extended clock met. `clocks` are all the claim's clocks.
+ */
+export function decidedAfterLapsedExtension(clocks: readonly SlaClock[], clock: SlaClock): boolean {
+  if (!isExtended(clock) || !clock.satisfiedAt || new Date(clock.satisfiedAt).getTime() <= new Date(clock.dueAt).getTime()) return false;
+  return extensionLapse(clocks, clock, new Date(clock.satisfiedAt)).length > 0;
+}
+
+/** "; the §7B extension lapsed: status letter cycle 1 (due 2027-01-15) was not sent on time", or "" when none was missed. */
+export function extensionLapseNote(missed: readonly SlaClock[]): string {
+  if (missed.length === 0) return "";
+  const cycles = missed.map((c) => `cycle ${c.cycle ?? 1} (due ${isoDay(c.dueAt)})`).join(", ");
+  return `; the §7B extension lapsed: status letter${missed.length === 1 ? "" : "s"} ${cycles} ${missed.length === 1 ? "was" : "were"} not sent on time`;
 }
 
 function slaBreaches(claim: ClaimRecord, charter: ProcessCharter, asOf: Date): ConformanceDeviation[] {
   const out: ConformanceDeviation[] = [];
-  for (const clock of claim.compliance.clocks) {
+  const clocks = claim.compliance.clocks;
+  for (const clock of clocks) {
     const spec = CLOCK_CONTROLS[clock.key];
     if (!spec) continue;
     const name = clock.key === "status_45d" && clock.cycle ? `${spec.name}, cycle ${clock.cycle}` : spec.name;
     const step = controlHost(charter, spec.control) ?? spec.step;
-    if (clock.satisfiedAt && clock.status === "breached") {
-      out.push({ type: "sla_breach", step, control: spec.control, severity: "warning", detail: `${name} satisfied ${plural(calendarDaysLate(clock.dueAt, clock.satisfiedAt), "day")} late (due ${isoDay(clock.dueAt)})` });
-    } else if (clockOutstandingBreach(clock, asOf)) {
+    // Empty unless this is an extended decision clock whose extension lapsed (judged at the decision once decided).
+    const lapseNote = extensionLapseNote(extensionLapse(clocks, clock, asOf));
+    if (clock.satisfiedAt && (clock.status === "breached" || decidedAfterLapsedExtension(clocks, clock))) {
+      out.push({
+        type: "sla_breach",
+        step,
+        control: spec.control,
+        severity: "warning",
+        detail: `${name} satisfied ${plural(calendarDaysLate(clock.dueAt, clock.satisfiedAt), "day")} late (due ${isoDay(clock.dueAt)})${lapseNote}`,
+      });
+    } else if (clockOutstandingBreach(clocks, clock, asOf)) {
       out.push({
         type: "sla_breach",
         step,
         control: spec.control,
         severity: "critical",
-        detail: `${name} overdue: due ${isoDay(clock.dueAt)}, not satisfied as of ${isoDay(asOf.toISOString())}`,
+        detail: `${name} overdue: due ${isoDay(clock.dueAt)}, not satisfied as of ${isoDay(asOf.toISOString())}${lapseNote}`,
       });
     }
   }

@@ -12,7 +12,7 @@
 import type { AgentContext } from "@/core/agent";
 import type { AppConfig } from "@/core/config";
 import { wrapUntrusted } from "@/core/guardrails";
-import { isExtended, MDL_902 } from "@/core/regulatory";
+import { extensionHolds, extensionLapse, isExtended, MDL_902 } from "@/core/regulatory";
 import type {
   AgentId,
   ClaimRecord,
@@ -27,7 +27,17 @@ import type {
   SlaClock,
   StepId,
 } from "@/core/types";
-import { checkConformance, clockOutstandingBreach, countBySeverity, isDone, letterOnFile, stepState, stepsBefore } from "./conformance";
+import {
+  checkConformance,
+  clockOutstandingBreach,
+  countBySeverity,
+  decidedAfterLapsedExtension,
+  extensionLapseNote,
+  isDone,
+  letterOnFile,
+  stepState,
+  stepsBefore,
+} from "./conformance";
 import { type DecisionComparison, agentPosition, compareDecision, humanPosition } from "./calibration-log";
 import { DAY_MS, MINUTE_MS, calendarDaysLate, clamp, daysBetween, formatCents, isoDay, plural, round1 } from "./format";
 import { effectiveRouting, findNode } from "./charter";
@@ -207,30 +217,45 @@ const CLOCK_NAMES: Record<SlaClock["key"], string> = {
   status_45d: `Status letter (${MDL_902.moreTime})`,
 };
 
+/**
+ * MDL-902 clocks, as the compliance evaluation judges them. A decision clock extended by a timely §7B more-time notice
+ * is governed by the 45-day status-letter cadence only while that extension holds; once a status letter is missed it
+ * has lapsed (extensionLapse) and the clock is graded from its own 21-day date again: overdue when still pending past
+ * it, late when decided after it (though satisfyClock stored it met).
+ */
 function timelinessDimension(input: GradeInput): Scorecard {
   const { claim, charter, asOf } = input;
   const card = scorecard();
-  for (const clock of claim.compliance.clocks) {
+  const clocks = claim.compliance.clocks;
+  for (const clock of clocks) {
     const name = clock.key === "status_45d" && clock.cycle && clock.cycle > 1 ? `${CLOCK_NAMES[clock.key]} cycle ${clock.cycle}` : CLOCK_NAMES[clock.key];
     const windowDays = Math.max(1, Math.round(daysBetween(clock.startedAt, clock.dueAt)));
     if (clock.status === "not_applicable") continue;
+    // Empty unless this is an extended decision clock whose extension lapsed (judged at the decision once decided).
+    const lapseNote = extensionLapseNote(extensionLapse(clocks, clock, asOf));
     if (clock.satisfiedAt) {
       const took = Math.max(0, daysBetween(clock.startedAt, clock.satisfiedAt));
-      if (clock.status === "breached") card.deduct(25, `${name} satisfied ${plural(calendarDaysLate(clock.dueAt, clock.satisfiedAt), "day")} late (due ${isoDay(clock.dueAt)})`);
-      else card.note(`${name} met in ${took} days (standard: ${clockWindow(clock)})`);
+      if (clock.status === "breached" || decidedAfterLapsedExtension(clocks, clock)) {
+        card.deduct(25, `${name} satisfied ${plural(calendarDaysLate(clock.dueAt, clock.satisfiedAt), "day")} late (due ${isoDay(clock.dueAt)})${lapseNote}`);
+      } else if (isExtended(clock) && new Date(clock.satisfiedAt).getTime() > new Date(clock.dueAt).getTime()) {
+        card.note(
+          `${name} decided in ${took} days, after the ${isoDay(clock.dueAt)} date, under a §7B extension: more-time notice on ${isoDay(clock.extendedAt ?? clock.dueAt)} and every status letter due before the decision sent on time`,
+        );
+      } else card.note(`${name} met in ${took} days (standard: ${clockWindow(clock)})`);
       continue;
     }
-    if (clockOutstandingBreach(clock, asOf)) {
-      card.deduct(40, `${name} overdue since ${isoDay(clock.dueAt)}`);
+    if (clockOutstandingBreach(clocks, clock, asOf)) {
+      card.deduct(40, `${name} overdue since ${isoDay(clock.dueAt)}${lapseNote}`);
       continue;
     }
-    if (isExtended(clock)) {
+    if (extensionHolds(clocks, clock, asOf)) {
       card.note(`${name} extended by a §7B more-time notice on ${isoDay(clock.extendedAt ?? clock.dueAt)} — the 45-day status-letter cadence governs until the decision`);
       continue;
     }
+    // Still running, or its extension lapsed before the 21-day date: that date binds again.
     const left = round1((new Date(clock.dueAt).getTime() - asOf.getTime()) / DAY_MS);
-    if (left <= Math.max(3, windowDays * 0.2)) card.deduct(10, `${name} due in ${left} days (${isoDay(clock.dueAt)})`);
-    else card.note(`${name} clock running — due ${isoDay(clock.dueAt)} (${left} days left)`);
+    if (left <= Math.max(3, windowDays * 0.2)) card.deduct(10, `${name} due in ${left} days (${isoDay(clock.dueAt)})${lapseNote}`);
+    else card.note(`${name} clock running — due ${isoDay(clock.dueAt)} (${left} days left)${lapseNote}`);
   }
 
   let slowPenalty = 0;
@@ -503,7 +528,7 @@ function commsAgentScore(claim: ClaimRecord, stage: GradeStage, asOf: Date): { s
     if (!ack.regulatoryRefs.includes(MDL_902.forms)) card.penalize(5, "acknowledgment lacks the §6D reference");
   }
   if (clock?.satisfiedAt && clock.status === "breached") card.penalize(30, "acknowledged after the 15-day deadline");
-  else if (clock && clockOutstandingBreach(clock, asOf)) card.penalize(50, "acknowledgment overdue");
+  else if (clock && clockOutstandingBreach(claim.compliance.clocks, clock, asOf)) card.penalize(50, "acknowledgment overdue");
   else if (clock?.satisfiedAt) card.note(`acknowledged in ${Math.max(0, daysBetween(clock.startedAt, clock.satisfiedAt))} days`);
   if (stage === "final" && claim.decision) {
     const kind = claim.decision.outcome === "denied" ? "decision_denial" : "decision_acceptance";

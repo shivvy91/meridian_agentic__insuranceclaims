@@ -61,7 +61,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@/core/errors";
 import type { Integrations } from "@/core/integrations";
 import { type AuditLedger, createLedger } from "@/core/ledger";
 import { createLlmClient } from "@/core/llm";
-import { MDL_902, closeClock, initComplianceState, markProofOfLoss, satisfyClock } from "@/core/regulatory";
+import { MDL_902, closeClock, extendDecisionClock, initComplianceState, markProofOfLoss, rearmStatusClock, satisfyClock } from "@/core/regulatory";
 import type {
   AgentId,
   ClaimRecord,
@@ -802,7 +802,7 @@ describe("checkConformance", () => {
     const after = new Date(new Date(decision.dueAt).getTime() + 5 * 86_400_000);
     expect(checkConformance(claim, charter, after, "grade")).toContainEqual(expect.objectContaining({ control: CONTROL_IDS.decision21d, severity: "critical" }));
     decision.extendedAt = at(10 * DAY_MINS); // timely §7B more-time notice
-    expect(clockOutstandingBreach(decision, after)).toBe(false);
+    expect(clockOutstandingBreach(claim.compliance.clocks, decision, after)).toBe(false);
     expect(checkConformance(claim, charter, after, "grade").filter((d) => d.control === CONTROL_IDS.decision21d)).toEqual([]);
   });
 
@@ -835,6 +835,135 @@ describe("checkConformance", () => {
     expect(checkConformance(claim, charter, new Date(at(64.2)), "compliance_close")).toContainEqual(
       expect.objectContaining({ type: "missing_step", step: "payment", severity: "critical", detail: expect.stringContaining("$2,680.00") }),
     );
+  });
+});
+
+/**
+ * A clean-auto claim (notified at NOW; proofs of loss at minute 3.5, so the §7A decision is due at the end of day 21)
+ * whose decision clock a §7B more-time notice extended on day 10. The cycle-1 status letter (due at the end of day 45)
+ * goes out on `statusLetterDay` (undefined: never) and arms cycle 2; with `decidedDay`, the decision is made that day
+ * and the status-letter clocks close, as the decision notice leaves them.
+ */
+function extendedClaim(statusLetterDay: number | undefined, decidedDay?: number): ClaimRecord {
+  const claim = claimAtGrade("clean-auto");
+  const state = claim.compliance;
+  if (!extendDecisionClock(state.clocks, at(10 * DAY_MINS))) throw new Error("the decision clock should extend");
+  if (statusLetterDay !== undefined) rearmStatusClock(state, at(statusLetterDay * DAY_MINS));
+  if (decidedDay !== undefined) {
+    satisfyClock(state.clocks, "decision_21d", at(decidedDay * DAY_MINS));
+    closeClock(state, "status_45d", at(decidedDay * DAY_MINS));
+  }
+  return claim;
+}
+
+describe("a §7B extension that lapsed (a status letter missed) is graded as the late clock it is", () => {
+  const charter = DEFAULT_PROCESS_CHARTER;
+  const DECISION = `Decision after proofs of loss (${MDL_902.decision})`;
+  const clockOf = (claim: ClaimRecord, key: "decision_21d" | "status_45d", cycle?: number) => {
+    const clock = claim.compliance.clocks.find((c) => c.key === key && (cycle === undefined || c.cycle === cycle));
+    if (!clock) throw new Error(`no ${key} clock`);
+    return clock;
+  };
+  const day = (iso: string) => iso.slice(0, 10);
+  const decisionSla = (claim: ClaimRecord, asOf: Date) =>
+    checkConformance(claim, charter, asOf, "grade").filter((d) => d.type === "sla_breach" && d.control === CONTROL_IDS.decision21d);
+  const timeliness = (claim: ClaimRecord, asOf: Date) => {
+    const dim = computeRuleGrade(claim, charter, loadConfig(), "pre_decision", asOf).dimensions.find((d) => d.key === "timeliness");
+    if (!dim) throw new Error("no timeliness dimension");
+    return dim;
+  };
+
+  it("conformance: still pending past the 21-day date, the clock is overdue once the extension lapsed, and not while it holds", () => {
+    const asOf = new Date(at(50 * DAY_MINS));
+    const held = extendedClaim(44); // cycle-1 letter on time
+    const lapsed = extendedClaim(46); // one day late
+    expect(clockOutstandingBreach(held.compliance.clocks, clockOf(held, "decision_21d"), asOf)).toBe(false);
+    expect(decisionSla(held, asOf)).toEqual([]);
+
+    const due = day(clockOf(lapsed, "decision_21d").dueAt);
+    const statusDue = day(clockOf(lapsed, "status_45d", 1).dueAt);
+    expect(clockOutstandingBreach(lapsed.compliance.clocks, clockOf(lapsed, "decision_21d"), asOf)).toBe(true);
+    expect(decisionSla(lapsed, asOf)).toEqual([
+      expect.objectContaining({
+        severity: "critical",
+        detail: `${DECISION} overdue: due ${due}, not satisfied as of ${day(asOf.toISOString())}; the §7B extension lapsed: status letter cycle 1 (due ${statusDue}) was not sent on time`,
+      }),
+    ]);
+
+    // Never sent at all: lapsed the same way. Two missed cycles are both named.
+    expect(decisionSla(extendedClaim(undefined), asOf)).toEqual([expect.objectContaining({ severity: "critical", detail: expect.stringContaining("status letter cycle 1 (due") })]);
+    const later = new Date(at(95 * DAY_MINS));
+    const cycle2Due = day(clockOf(lapsed, "status_45d", 2).dueAt);
+    expect(decisionSla(lapsed, later)).toEqual([
+      expect.objectContaining({ detail: expect.stringContaining(`the §7B extension lapsed: status letters cycle 1 (due ${statusDue}), cycle 2 (due ${cycle2Due}) were not sent on time`) }),
+    ]);
+  });
+
+  it("a lapse before the 21-day date does not make the clock overdue early: the grade shows it running, with the lapse named", () => {
+    // Proofs of loss on day 40 (decision due day 61); the more-time notice on day 46 is also the cycle-1 letter, a day late.
+    const claim = claimAtGrade("clean-auto");
+    const state = claim.compliance;
+    state.clocks = state.clocks.filter((c) => c.key !== "decision_21d");
+    markProofOfLoss(state, at(40 * DAY_MINS));
+    extendDecisionClock(state.clocks, at(46 * DAY_MINS));
+    rearmStatusClock(state, at(46 * DAY_MINS));
+    const decision = clockOf(claim, "decision_21d");
+    expect(clockOutstandingBreach(state.clocks, decision, new Date(at(50 * DAY_MINS)))).toBe(false);
+    expect(timeliness(claim, new Date(at(50 * DAY_MINS))).findings).toContainEqual(
+      expect.stringMatching(new RegExp(`^${DECISION.replace(/[()]/g, "\\$&")} clock running — due ${day(decision.dueAt)} \\(1[01](?:\\.\\d)? days left\\); the §7B extension lapsed: status letter cycle 1`)),
+    );
+    expect(clockOutstandingBreach(state.clocks, decision, new Date(at(62 * DAY_MINS)))).toBe(true);
+  });
+
+  it("conformance: decided after the 21-day date under a lapsed extension is late, though the clock is stored met", () => {
+    const asOf = new Date(at(51 * DAY_MINS));
+    const held = extendedClaim(44, 50);
+    const lapsed = extendedClaim(46, 50);
+    expect(clockOf(lapsed, "decision_21d").status).toBe("met"); // satisfyClock marks an extended clock met
+    expect(decisionSla(held, asOf)).toEqual([]);
+    const clock = clockOf(lapsed, "decision_21d");
+    const late = calendarDaysLate(clock.dueAt, clock.satisfiedAt ?? "");
+    expect(late).toBeGreaterThan(20);
+    expect(decisionSla(lapsed, asOf)).toEqual([
+      expect.objectContaining({
+        severity: "warning",
+        detail: `${DECISION} satisfied ${late} days late (due ${day(clock.dueAt)}); the §7B extension lapsed: status letter cycle 1 (due ${day(clockOf(lapsed, "status_45d", 1).dueAt)}) was not sent on time`,
+      }),
+    ]);
+  });
+
+  it("grading: a lapsed extension loses the decision clock's timeliness points; one that holds keeps the status-letter cadence note", () => {
+    const asOf = new Date(at(50 * DAY_MINS));
+    const held = timeliness(extendedClaim(44), asOf);
+    const lapsedClaim = extendedClaim(46);
+    const lapsed = timeliness(lapsedClaim, asOf);
+    expect(held.findings).toContainEqual(`${DECISION} extended by a §7B more-time notice on ${day(at(10 * DAY_MINS))} — the 45-day status-letter cadence governs until the decision`);
+    expect(held.findings).not.toContainEqual(expect.stringContaining("overdue"));
+    expect(held.score).toBe(100);
+
+    expect(lapsed.findings).not.toContainEqual(expect.stringContaining("status-letter cadence governs"));
+    expect(lapsed.findings).toContainEqual(
+      `${DECISION} overdue since ${day(clockOf(lapsedClaim, "decision_21d").dueAt)}; the §7B extension lapsed: status letter cycle 1 (due ${day(clockOf(lapsedClaim, "status_45d", 1).dueAt)}) was not sent on time`,
+    );
+    // The files differ only in the cycle-1 letter's date: 25 points for that late letter, 40 for the overdue decision.
+    expect(held.score - lapsed.score).toBe(65);
+  });
+
+  it("grading: decided after the 21-day date, a lapsed extension costs the late-decision points and a holding one is noted", () => {
+    const asOf = new Date(at(51 * DAY_MINS));
+    const heldClaim = extendedClaim(44, 50);
+    const held = timeliness(heldClaim, asOf);
+    const lapsed = timeliness(extendedClaim(46, 50), asOf);
+    const due = day(clockOf(heldClaim, "decision_21d").dueAt);
+    expect(held.findings).toContainEqual(
+      expect.stringMatching(
+        new RegExp(`^${DECISION.replace(/[()]/g, "\\$&")} decided in [\\d.]+ days, after the ${due} date, under a §7B extension: more-time notice on ${day(at(10 * DAY_MINS))} and every status letter due before the decision sent on time$`),
+      ),
+    );
+    expect(held.score).toBe(100);
+    expect(lapsed.findings).toContainEqual(expect.stringMatching(new RegExp(`^${DECISION.replace(/[()]/g, "\\$&")} satisfied \\d+ days late \\(due ${due}\\); the §7B extension lapsed`)));
+    // 25 for the late cycle-1 letter, 25 for the late decision.
+    expect(held.score - lapsed.score).toBe(50);
   });
 });
 
