@@ -658,8 +658,39 @@ const PAYOUT_WORDING: Record<PaymentRecord["status"], { status: string; title: s
   canceled: { status: "Canceled — we will contact you", title: "About your claim payment", subject: "Payment update", opening: "We have an update about your claim payment.", inTransit: false },
 };
 
+/** Subject and title for a payout that replaces one the bank returned (the rest of the wording is unchanged). */
+const RESENT_WORDING: Partial<Record<PaymentRecord["status"], { title: string; subject: string }>> = {
+  processing: { title: "Your replacement payment is on its way", subject: "Replacement payment on its way" },
+  posted: { title: "Your payment has been re-sent", subject: "Payment re-sent" },
+};
+
+/**
+ * Earlier payouts the bank returned. Only a posted payout gets a confirmation letter, and a posted payout can only end as
+ * `returned`, so these are the ones the claimant may already hold a "Payment sent" letter for. Failed and canceled
+ * attempts never reached the claimant and are not mentioned.
+ */
+function returnedAttempts(payment: PaymentRecord | undefined): NonNullable<PaymentRecord["previousAttempts"]> {
+  return (payment?.previousAttempts ?? []).filter((a) => a.status === "returned");
+}
+
 function payoutWording(payment: PaymentRecord | undefined) {
-  return PAYOUT_WORDING[payment?.status ?? "processing"] ?? PAYOUT_WORDING.processing;
+  const status = payment?.status ?? "processing";
+  const base = PAYOUT_WORDING[status] ?? PAYOUT_WORDING.processing;
+  const resent = returnedAttempts(payment).length > 0 ? RESENT_WORDING[status] : undefined;
+  return resent ? { ...base, ...resent } : base;
+}
+
+/** Says which earlier payout(s) the bank returned, so a second payment letter does not read as a second payment. */
+function returnedPaymentNotice(payment: PaymentRecord | undefined): Block[] {
+  const returned = returnedAttempts(payment);
+  const last = returned.at(-1);
+  if (!last) return [];
+  const on = formatLetterDate(last.updatedAt);
+  const text =
+    returned.length === 1
+      ? `Your earlier payment (reference ${last.outboundPaymentId}) was returned by your bank on ${on}. This payment replaces it; you have not been paid twice.`
+      : `Your earlier payments (references ${returned.map((a) => a.outboundPaymentId).join(", ")}) were returned by your bank, most recently on ${on}. This payment replaces them; you have not been paid twice.`;
+  return [{ type: "paragraph", text }];
 }
 
 function paymentConfirmationDoc(c: LetterContext): LetterDoc {
@@ -694,7 +725,7 @@ function paymentConfirmationDoc(c: LetterContext): LetterDoc {
     greeting: greeting(c.recipientName),
     opening: openingFor("payment_confirmation", c),
     sections: [
-      { heading: "Payment details", blocks: [{ type: "facts", label: "Payment details", rows }] },
+      { heading: "Payment details", blocks: [...(delivering ? returnedPaymentNotice(payment) : []), { type: "facts", label: "Payment details", rows }] },
       { heading: delivering ? "If your payment hasn't arrived" : "What happens next", blocks: help },
     ],
     closingNote: "Thank you for your patience throughout your claim.",

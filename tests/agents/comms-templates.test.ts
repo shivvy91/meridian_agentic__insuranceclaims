@@ -13,7 +13,7 @@ import {
 } from "@/agents/comms/templates";
 import { loadConfig } from "@/core/config";
 import { MDL_902, extendDecisionClock, initComplianceState, markProofOfLoss, regulatoryDueAt } from "@/core/regulatory";
-import type { ClaimRecord, CommunicationKind, IntakeResult, Policy, VerificationResult } from "@/core/types";
+import type { ClaimRecord, CommunicationKind, IntakeResult, PaymentRecord, Policy, VerificationResult } from "@/core/types";
 import { SAMPLE_POLICIES } from "@/data/policies";
 import { getScenario } from "@/data/scenarios";
 
@@ -545,6 +545,60 @@ describe("payment_confirmation", () => {
     const text = flat(buildLetter("payment_confirmation", ctxFor(paidClaim("posted", "live"))).text);
     expect(text).not.toContain("On your bank statement");
     expect(text).toContain("Payment reference: obp_mock_123");
+  });
+
+  type EarlierAttempt = NonNullable<PaymentRecord["previousAttempts"]>[number];
+  const earlier = (outboundPaymentId: string, status: EarlierAttempt["status"], updatedAt: string, v = 1): EarlierAttempt => ({
+    outboundPaymentId,
+    status,
+    failureReason: "Returned by the receiving bank (scripted cohort reversal)",
+    idempotencyKey: `CLM-2026-000042:payout:v${v}`,
+    updatedAt,
+  });
+  function reissuedClaim(status: PaymentRecord["status"], previousAttempts: EarlierAttempt[]): ClaimRecord {
+    const claim = paidClaim(status === "processing" ? "processing" : "posted");
+    const attempt = previousAttempts.length + 1;
+    claim.payment = { ...claim.payment!, status, outboundPaymentId: "obp_mock_456", idempotencyKey: `${claim.id}:payout:v${attempt}`, attempt, previousAttempts };
+    return claim;
+  }
+
+  it("a payout re-issued after the bank returned the first one is titled as re-sent and names the returned payment (regression: an identical second 'Payment sent' letter)", () => {
+    const letter = buildLetter("payment_confirmation", ctxFor(reissuedClaim("posted", [earlier("obp_mock_123", "returned", "2026-11-28T18:00:00.000Z")])));
+    const text = flat(letter.text);
+    expect(letter.subject).toBe("Payment re-sent for claim CLM-2026-000042: $2,680.00");
+    expect(text).toContain("YOUR PAYMENT HAS BEEN RE-SENT");
+    const notice = "Your earlier payment (reference obp_mock_123) was returned by your bank on November 28, 2026. This payment replaces it; you have not been paid twice.";
+    expect(text).toContain(notice);
+    expect(letter.html).toContain(notice);
+    // The notice comes before the payment details, which show this payment, not the returned one.
+    expect(text.indexOf(notice)).toBeLessThan(text.indexOf("Amount paid: $2,680.00"));
+    expect(text).toContain("Payment reference: obp_mock_456");
+    expect(text).toContain("Status: Sent to your bank");
+    // The provider's internal reason stays in the claim file.
+    expect(text).not.toContain("scripted cohort reversal");
+  });
+
+  it("earlier attempts that failed or were canceled never reached the claimant, so the letter is the first-payment letter, byte for byte", () => {
+    const first = paidClaim("posted");
+    first.payment = { ...first.payment!, outboundPaymentId: "obp_mock_456" };
+    const reissued = reissuedClaim("posted", [earlier("obp_mock_100", "failed", "2026-11-27T18:00:00.000Z"), earlier("obp_mock_123", "canceled", "2026-11-28T18:00:00.000Z", 2)]);
+    expect(buildLetter("payment_confirmation", ctxFor(reissued))).toEqual(buildLetter("payment_confirmation", ctxFor(first)));
+  });
+
+  it("names every returned payout; a replacement in transit reads as on its way; a replacement that failed again does not claim to replace anything", () => {
+    const returnedTwice = [earlier("obp_mock_100", "returned", "2026-11-25T18:00:00.000Z"), earlier("obp_mock_123", "returned", "2026-11-28T18:00:00.000Z", 2)];
+    const inTransit = buildLetter("payment_confirmation", ctxFor(reissuedClaim("processing", returnedTwice)));
+    const text = flat(inTransit.text);
+    expect(inTransit.subject).toBe("Replacement payment on its way for claim CLM-2026-000042: $2,680.00");
+    expect(text).toContain("YOUR REPLACEMENT PAYMENT IS ON ITS WAY");
+    expect(text).toContain(
+      "Your earlier payments (references obp_mock_100, obp_mock_123) were returned by your bank, most recently on November 28, 2026. This payment replaces them; you have not been paid twice.",
+    );
+    expect(text).toContain("Expected to arrive: By December 2, 2026");
+
+    const failedAgain = buildLetter("payment_confirmation", ctxFor(reissuedClaim("failed", returnedTwice.slice(1))));
+    expect(failedAgain.subject).toBe("Payment update for claim CLM-2026-000042: $2,680.00");
+    expect(failedAgain.text).not.toMatch(/re-sent|replaces|paid twice/);
   });
 });
 
