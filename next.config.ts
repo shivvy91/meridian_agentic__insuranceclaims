@@ -18,9 +18,15 @@ const nextConfig: NextConfig = {
   // The orchestration engine runs server-side only (route handlers / server components).
   serverExternalPackages: [],
   poweredByHeader: false,
-  // /ai-ops reads the offline evaluation report from disk at request time; ship it with the server trace.
+  // Files read from disk at request time, shipped with the server traces. Keys are picomatch route globs (matched with
+  // `contains`); values are globs from the project root (node_modules/next/dist/docs/.../next-config-js/output.md).
+  //  - /ai-ops reads the offline evaluation report.
+  //  - Every server route can be the first to open the store, so every one ships the public showcase snapshot that
+  //    hydrates an empty store (`npm run vercel-build` writes showcase/; ADR 0016). "/**" also matches "/", which
+  //    "/*" does not. No match, no cost: a plain `npm run build` has no showcase/ directory.
   outputFileTracingIncludes: {
     "/ai-ops": ["./evals/reports/**"],
+    "/**": ["./showcase/**"],
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

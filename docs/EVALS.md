@@ -1,7 +1,7 @@
 # Evaluating Meridian's agent pipeline
 
 ```bash
-npm run eval                                   # all 47 golden cases → evals/reports/latest.{json,md}
+npm run eval                                   # all 55 golden cases → evals/reports/latest.{json,md}
 npm run eval -- --split=holdout                # one split
 npm run eval -- --case=renters-theft-spanish   # one case (comma-separate for several)
 npm run eval:ci                                # exit 1 if any metric is below evals/thresholds.json
@@ -13,7 +13,7 @@ about 1.5 seconds in simulated mode, and the same command scores the Claude path
 
 | Piece | File |
 |---|---|
-| Golden dataset (47 cases, labels + per-case rationale) | [`evals/datasets/fnol-golden.ts`](../evals/datasets/fnol-golden.ts) |
+| Golden dataset (55 cases, labels + per-case rationale) | [`evals/datasets/fnol-golden.ts`](../evals/datasets/fnol-golden.ts) |
 | Runner (pipeline, isolation, clock, telemetry) | [`evals/lib/runner.ts`](../evals/lib/runner.ts) |
 | Scorer, diagnoses, aggregates | [`evals/lib/score.ts`](../evals/lib/score.ts) |
 | Metric primitives (accuracy, confusion matrix, recall, gate) | [`evals/lib/metrics.ts`](../evals/lib/metrics.ts) |
@@ -72,8 +72,10 @@ flowchart LR
 
 ## 3. Dataset design
 
-47 synthetic FNOLs (29 dev, 18 holdout, 6 adversarial) against the five policies in
-[`src/data/policies.ts`](../src/data/policies.ts). Every person and number is fictitious.
+Dataset v1.1 has 55 synthetic FNOLs (29 dev, 26 holdout, 7 adversarial) against the five policies in
+[`src/data/policies.ts`](../src/data/policies.ts): the original 47-case v1.0 set (29 dev, 18 holdout, 6 adversarial) plus
+an 8-case blind challenge set, written after the engine fixes, all holdout and tagged `post-fix-blind`, one of them
+adversarial ([§7.3](#73-the-post-fix-blind-challenge-v11-tag-post-fix-blind)). Every person and number is fictitious.
 
 **Labeling principles** (written before the harness was run, from the policy terms, not from engine output):
 
@@ -93,21 +95,22 @@ implies approve and ≤ $5,000 with nothing missing, adversarial implies human r
 every FNOL passes the production validator, dates are base-relative, and every policy, line of business and loss
 type is exercised.
 
-**Coverage matrix: expected peril × expected outcome** (from the labels):
+**Coverage matrix: expected peril × expected outcome** (from the labels, dataset v1.1, 55 cases):
 
 | Peril | approve | deny | investigate | Total |
 | --- | ---: | ---: | ---: | ---: |
-| collision | 7 | 2 | 5 | 14 |
-| fire | 3 | 0 | 1 | 4 |
+| collision | 9 | 2 | 5 | 16 |
+| fire | 4 | 0 | 1 | 5 |
 | glass | 1 | 0 | 1 | 2 |
 | other (mechanical breakdown) | 0 | 1 | 0 | 1 |
-| theft | 3 | 0 | 4 | 7 |
-| vandalism | 3 | 0 | 2 | 5 |
+| theft | 4 | 0 | 5 | 9 |
+| vandalism | 4 | 0 | 2 | 6 |
 | water_damage | 3 | 3 | 2 | 8 |
-| wind_hail | 3 | 1 | 2 | 6 |
-| **Total** | 23 | 7 | 17 | 47 |
+| wind_hail | 5 | 1 | 2 | 8 |
+| **Total** | 30 | 7 | 18 | 55 |
 
-By line of business: auto 25, homeowners 15, renters 6, plus one commercial-property FNOL. The synthetic book has no
+The blind set added two collision, one fire, two theft, one vandalism and two wind/hail cases. By line of business,
+the v1.0 set has auto 25, homeowners 15, renters 6, plus one commercial-property FNOL. The synthetic book has no
 commercial policy, so that case tests an unresolvable policy number.
 
 **Scenario coverage** (tags; full list per case in the report):
@@ -189,14 +192,15 @@ a dataset written by someone who knows the regexes tends to use words the regexe
 look better than they are. Mitigations, and their limits:
 
 - Labels come from the policy terms, with a written rationale per case. Where the engines disagreed, **the labels were
-  not changed**. The 14 misses below are kept on purpose.
+  not changed**. The misses each run reports are kept on purpose: 14 at the v1.0 baseline, and 3 in the latest v1.1
+  run, all of them blind-set cases (§7).
 - Linguistic and adversarial variety was added deliberately (Spanish, typos, number words, shorthand, attachment-borne
   instructions), and several cases probe adjudication nuances the rules don't model (sub-limits, "due and confined
   to" exclusion scope, third-party liability, a settled duplicate).
-- **Holdout split (18 cases).** It is never used to calibrate thresholds and never used to tune engines. Whoever
+- **Holdout split (26 cases: 18 from v1.0 plus the 8 blind cases).** It is never used to calibrate thresholds and never used to tune engines. Whoever
   improves an engine works from dev failures and then checks holdout. A fix that lifts dev but not holdout cases of
   the same kind (e.g. a Spanish word list that fixes the dev theft case but not the holdout collision) is overfitting.
-- **Limits.** 47 cases is small: one holdout case moves a holdout metric by 5.6 points, so treat dev/holdout gaps
+- **Limits.** 55 cases is small: one holdout case moves a holdout metric by about 3.8 points (1 of 26), so treat dev/holdout gaps
   under about 10 points as noise. All cases are synthetic, mostly English and written by one person; the metrics
   are **not** estimates of production accuracy. The next step would be an independent second labeler for the
   holdout, with inter-rater agreement reported.

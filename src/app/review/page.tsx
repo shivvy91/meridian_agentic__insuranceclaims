@@ -7,6 +7,7 @@ import { latestPreDecisionGrade, sortByUrgency, urgencyTone } from "@/components
 import { Badge, Card, EmptyState, GradeBadge, KpiTile, Money, PageHeader, StatusBadge } from "@/components/ui";
 import type { ClaimRecord, SlaClockKey } from "@/core/types";
 import { claimAmountCents, claimantName, lossType, nextDeadline } from "@/lib/claims-view";
+import { displayClock, nowForClaim } from "@/lib/display-clock";
 import { formatCountdown, formatDateTime, formatRelative, titleCase } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -101,11 +102,12 @@ function QueueRow({ claim, now }: { claim: ClaimRecord; now: Date }) {
 
 export default async function ReviewQueuePage() {
   const svc = getMeridian();
-  const queue = sortByUrgency(await svc.reviewQueue());
-  const now = new Date();
+  const [waiting, cohort] = await Promise.all([svc.reviewQueue(), svc.cohortStatus()]);
+  const queue = sortByUrgency(waiting);
+  const clock = displayClock(new Date(), cohort, queue);
   const awaiting = queue.filter((c) => c.status === "awaiting_human").length;
   const infoRequested = queue.length - awaiting;
-  const tones = queue.map((c) => urgencyTone(nextDeadline(c)?.dueAt, now));
+  const tones = queue.map((c) => urgencyTone(nextDeadline(c)?.dueAt, nowForClaim(clock, c)));
   const overdue = tones.filter((t) => t === "danger").length;
   const dueSoon = tones.filter((t) => t === "warning").length;
 
@@ -163,7 +165,7 @@ export default async function ReviewQueuePage() {
               </thead>
               <tbody>
                 {queue.map((claim) => (
-                  <QueueRow key={claim.id} claim={claim} now={now} />
+                  <QueueRow key={claim.id} claim={claim} now={nowForClaim(clock, claim)} />
                 ))}
               </tbody>
             </table>

@@ -59,7 +59,8 @@ of every claimant's narrative, letters and contact details.
   Deleting a non-final event leaves a `seq` gap. All three cases are tested in [`tests/core/ledger.test.ts`](../../tests/core/ledger.test.ts),
   and [`tests/e2e/scenarios.test.ts`](../../tests/e2e/scenarios.test.ts) tampers with one event of a real run.
 - The chain can be checked with nothing but the documented formula. An independent re-implementation (Node `crypto`, no repo
-  imports) verified all 234 events produced by one `npm run demo` run.
+  imports) verified all 234 events produced by one `npm run demo` run when this ADR was written (the demo now produces 298,
+  or 313 with the Process Insights sections).
 - The ledger is safe to share with an examiner or a log pipeline: no narratives, letter bodies or full email addresses.
 
 **Negative — what the chain does *not* prove**

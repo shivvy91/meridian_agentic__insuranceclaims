@@ -5,11 +5,13 @@
   "description": "Meridian \u2014 agentic insurance claims adjudication POC: intake, verification, assayer grading, human-in-the-loop, Stripe payouts, Salesforce FSC sync, NAIC MDL-902 communications, and a hash-chained audit trail.",
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": "22.x"
   },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "vercel-build": "tsx scripts/build-showcase.ts && next build",
+    "showcase": "tsx scripts/build-showcase.ts",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

@@ -15,8 +15,8 @@ function titleForSystem(id: string): string {
   return known[id] ?? titleCase(id);
 }
 
-/** Latest audit events, newest first. */
-export function ActivityFeed({ events, agents, now }: { events: AuditEvent[]; agents: AgentDescriptor[]; now: Date }) {
+/** Latest audit events, newest first. `nowFor` picks the clock each event's age is measured from (src/lib/display-clock.ts). */
+export function ActivityFeed({ events, agents, nowFor }: { events: AuditEvent[]; agents: AgentDescriptor[]; nowFor: (event: AuditEvent) => Date }) {
   return (
     <ul className="feed">
       {events.map((e) => (
@@ -41,7 +41,7 @@ export function ActivityFeed({ events, agents, now }: { events: AuditEvent[]; ag
             </span>
           </div>
           <time className="feed-time" dateTime={e.ts} title={formatDateTime(e.ts)}>
-            {formatRelative(e.ts, now)}
+            {formatRelative(e.ts, nowFor(e))}
           </time>
         </li>
       ))}

@@ -326,6 +326,24 @@ table {
   color: var(--warning);
 }
 
+/* Public showcase notice (production visitors without an admin session; ADR 0016) */
+
+.showcase-notice {
+  margin-bottom: 20px;
+  font-size: 0.82rem;
+  color: var(--info-fg);
+}
+
+.showcase-notice strong {
+  color: var(--heading);
+}
+
+.showcase-notice a {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* Sidebar — dark slate in both themes */
 
 .sidebar {
@@ -1915,6 +1933,7 @@ fieldset.field > legend {
 @media print {
   .sidebar,
   .poc-banner,
+  .showcase-notice,
   .page-actions,
   .action {
     display: none !important;

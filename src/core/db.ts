@@ -47,6 +47,9 @@ const COLLECTIONS: Record<CollectionName, true> = {
   meta: true,
 };
 
+/** Every collection name, in declaration order (one `<name>.json` file each under the data dir). */
+export const COLLECTION_NAMES: readonly CollectionName[] = Object.keys(COLLECTIONS) as CollectionName[];
+
 export interface Doc {
   id: string;
 }

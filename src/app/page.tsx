@@ -7,6 +7,7 @@ import { StatusBreakdown } from "@/components/dashboard/StatusBreakdown";
 import { Card, EmptyState, KpiTile, PageHeader } from "@/components/ui";
 import { getMeridian } from "@/core/runtime";
 import type { DashboardMetrics } from "@/core/types";
+import { displayClock, nowForClaim, nowForEvent } from "@/lib/display-clock";
 import { claimantName, nextDeadline } from "@/lib/claims-view";
 import { formatCents, formatCountdown, formatPercent, shortHash } from "@/lib/format";
 
@@ -65,15 +66,17 @@ function Kpis({ metrics, ledger }: { metrics: DashboardMetrics; ledger: { count:
 
 export default async function CommandCenterPage() {
   const meridian = getMeridian();
-  const now = new Date();
-  const [metrics, ledger, statuses, charter, queue, events] = await Promise.all([
+  const [metrics, ledger, statuses, charter, queue, events, cohort, claims] = await Promise.all([
     meridian.metrics(),
     meridian.verifyLedger(),
     meridian.integrationStatus(),
     meridian.getCharter(),
     meridian.reviewQueue(),
     meridian.listAudit({ limit: FEED_SIZE }),
+    meridian.cohortStatus(),
+    meridian.listClaims(),
   ]);
+  const clock = displayClock(new Date(), cohort, claims);
   const agents = meridian.agents();
   const isEmpty = metrics.totalClaims === 0;
   const urgent = queue[0];
@@ -133,7 +136,7 @@ export default async function CommandCenterPage() {
                 {urgentClock && (
                   <>
                     {" — "}
-                    {urgentClock.regulatoryRef} clock {formatCountdown(urgentClock.dueAt, now).toLowerCase()}
+                    {urgentClock.regulatoryRef} clock {formatCountdown(urgentClock.dueAt, nowForClaim(clock, urgent)).toLowerCase()}
                   </>
                 )}
               </p>
@@ -160,7 +163,7 @@ export default async function CommandCenterPage() {
           }
         >
           {events.length > 0 ? (
-            <ActivityFeed events={[...events].reverse()} agents={agents} now={now} />
+            <ActivityFeed events={[...events].reverse()} agents={agents} nowFor={(e) => nowForEvent(clock, e)} />
           ) : (
             <p className="muted small">No events yet. Every agent action, decision, letter, and payment will appear here.</p>
           )}

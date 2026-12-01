@@ -10,3 +10,5 @@ delete process.env.STRIPE_SECRET_KEY;
 delete process.env.SALESFORCE_CLIENT_ID;
 delete process.env.RESEND_API_KEY;
 delete process.env.VERCEL_TOKEN;
+// A local `npm run vercel-build` leaves a showcase/ snapshot at the repo root; tests opt in to hydration explicitly.
+process.env.MERIDIAN_SHOWCASE = "off";

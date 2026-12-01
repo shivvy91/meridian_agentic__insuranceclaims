@@ -15,6 +15,7 @@ through independent AI reviews. This file is the operating manual those agents f
 | End-to-end demo in the terminal | `npm run demo` |
 | Proving Cohort (resets the store, seeds ~70 synthetic claims, prints every insights section) | `npm run cohort` |
 | Dashboard | `npm run dev` → http://localhost:3000 |
+| What Vercel builds (showcase snapshot into `showcase/`, then `next build`; ADR 0016) | `npm run vercel-build` |
 
 Use an isolated data dir when experimenting: `MERIDIAN_DATA_DIR=$(mktemp -d) npm run demo` (same for `npm run cohort`).
 

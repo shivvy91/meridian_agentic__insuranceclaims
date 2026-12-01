@@ -66,15 +66,42 @@ simulation like every other task.
 - **Demo sections** (`scripts/demo-sections/`): `npm run demo` now runs Sourcebook, Worked Paths, Dwell and Drivers,
   Proving Run (it files and accepts one impact-study amendment), Redline and Dossier over the demo history, then
   verifies the ledger again. `--no-insights` skips them and `--export=<dir>` writes the event log and dossier files.
-- **Tests:** 1,263 tests in 42 files: `tests/insights/` (1,194 in 38 files, including a type-identity pin of the
+- **Tests:** 1,269 tests in 43 files: `tests/insights/` (1,200 in 39 files, including a type-identity pin of the
   shared contract in `contract-types.test.ts`), `tests/e2e/insights.test.ts` (8) and three red-team files (61:
-  `dossier-escaping`, `sourcebook-injection`, `insights-sourcebook-hardening`). The full suite is 2,396 tests in 96
-  files.
+  `dossier-escaping`, `sourcebook-injection`, `insights-sourcebook-hardening`). The full suite was 2,402 tests in 97
+  files at that point.
 - **Docs:** one document per feature in `docs/insights/` and an index; ADRs 0013 (insights as derived read models
   over the ledger), 0014 (the synthetic Proving Cohort and its limits) and 0015 (the Sourcebook: grounded drafting
   with code-side verification).
 
+#### Public showcase on Vercel (ADR 0016)
+A production deployment is now a populated, read-only public showcase instead of an empty dashboard.
+- **Deploy-time snapshot** (`scripts/build-showcase.ts`, `npm run vercel-build`, pinned in `vercel.json`): in a throwaway
+  store, with the simulated LLM and mock integrations forced, it seeds the Proving Cohort, drafts both Sourcebook
+  samples, files one control finding that is not a deadline, records a proving run on an open amendment, verifies the
+  ledger, and writes the collection files plus a manifest (sizes, sha256, ledger head) to `showcase/` (gitignored).
+  About a minute and 10 MB; it exits 1, failing the deployment, on any seeding error or a ledger that does not verify.
+  `npm run build` is unchanged.
+- **Hydration on first use** (`src/core/showcase.ts`, called by `getMeridian()`): copies the snapshot into an empty data
+  dir before the store opens. It never overwrites data, checks every file against the manifest first, renames staged
+  files into place, and uses an exclusive marker so concurrent cold starts copy once and a reset store stays empty.
+  The copied ledger is the same chain and verifies. `MERIDIAN_SHOWCASE=off` opts out; `MERIDIAN_SHOWCASE_DIR` moves it.
+  `next.config.ts` ships `showcase/**` with every server route.
+- **Read-only notice** (`src/components/ShowcaseNotice.tsx`): on a production deployment, visitors without an admin
+  session see that the site is a read-only demo on synthetic data, that actions need an admin session, and a link to
+  the README quick start. Admin-session visitors do not see it.
+- **Tests:** `tests/core/showcase.test.ts` (build output, hydration, never-overwrite, once per dir, opt-out, tampered
+  snapshot, four concurrent cold starts, the cron sweep on a fresh and on an aged hydrated store, `getMeridian()` wiring),
+  `tests/ui/showcase.smoke.test.ts` (notice visibility; every page renders over a hydrated store) and
+  `tests/ui/display-clock.test.ts`: 31 tests; the full suite is 2,427 tests in 100 files.
+- **Docs:** `docs/DEPLOY_VERCEL.md` § 14 "Public showcase", ADR 0016, README "Going live", `.env.example`.
+
 ### Changed
+- **Synthetic dates read on the cohort's clock.** The Command Center, claims list, review queue and claim file measured
+  every relative date from the wall clock, so forward-dated cohort claims read "received in 34 days" and "due in
+  50 days". A synthetic claim, and its ledger events, now read against the cohort's simulated clock
+  (`src/lib/display-clock.ts`, using `insightsAsOf`); a claim filed through the app still reads against the wall clock.
+  `ActivityFeed` takes `nowFor(event)` instead of `now`.
 - **Amendment origins.** `AmendmentSource` gains `impact_study` (Proving Run what-ifs) and `sourcebook` (filed
   findings), four members in all. The `/charter` amendment list labels each origin from a `Record`, so a new origin
   without a label is a compile error. Amendment ids with a dot segment (`AMD-WIF.…`, `AMD-SRC.…`) never match a

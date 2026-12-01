@@ -530,8 +530,10 @@ hash_n    = SHA-256( prevHash_n ‖ canonicalJSON(event_n with "hash" removed) )
 canonical = JSON.stringify(value) with object keys sorted recursively and undefined values dropped
 ```
 
-This was checked independently. A short Node script, with no repo imports and only `node:crypto`, re-implemented the formula and
-verified all 234 events from the demo run above (head `e84a7130a91a…`). It matched `npm run demo`'s own "hash chain intact · 234 events".
+This was checked independently when the ledger was built. A short Node script, with no repo imports and only `node:crypto`,
+re-implemented the formula and verified all 234 events of the demo run of that time (head `e84a7130a91a…`), matching
+`npm run demo`'s own "hash chain intact · 234 events". The demo has since grown to 298 events (313 with the Process
+Insights sections); `npm run ledger:verify` checks whatever chain is in the store now.
 
 **Head anchoring.** On every append the ledger also stores its head `{ seq, hash }` in `meta` as `ledger:head`. `verify()` fails if the
 chain does not reach that head, which is what catches a truncated tail. The service's `verifyLedger()` also checks every claim

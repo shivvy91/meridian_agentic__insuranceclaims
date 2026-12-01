@@ -5,6 +5,7 @@ import { Badge, EmptyState, GradeBadge, Money, PageHeader, StatusBadge } from "@
 import { getMeridian } from "@/core/runtime";
 import type { ClaimRecord, ClaimStatus } from "@/core/types";
 import { STATUS_LABELS, STATUS_ORDER, claimAmountCents, claimantName, isClaimStatus, latestGrade, lossType, nextDeadline, payoutCents, policyNumber } from "@/lib/claims-view";
+import { displayClock, nowForClaim } from "@/lib/display-clock";
 import { formatCountdown, formatDate, formatDateTime, formatRelative, titleCase } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -52,9 +53,9 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Searc
   const statusParam = first(params.status);
   const status = isClaimStatus(statusParam) ? statusParam : undefined;
   const q = (first(params.q) ?? "").trim().slice(0, 100);
-  const now = new Date();
-
-  const all = await getMeridian().listClaims();
+  const svc = getMeridian();
+  const [all, cohort] = await Promise.all([svc.listClaims(), svc.cohortStatus()]);
+  const clock = displayClock(new Date(), cohort, all);
   const searched = q ? all.filter((c) => matchesQuery(c, q)) : all;
   const claims = status ? searched.filter((c) => c.status === status) : searched;
   const counts = new Map<ClaimStatus, number>();
@@ -177,11 +178,11 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Searc
                           <GradeBadge letter={grade?.letter} score={grade?.overallScore} />
                         </td>
                         <td>
-                          <SlaCell claim={claim} now={now} />
+                          <SlaCell claim={claim} now={nowForClaim(clock, claim)} />
                         </td>
                         <td className="nowrap">
                           <time dateTime={claim.submission.receivedAt} title={formatDateTime(claim.submission.receivedAt)} className="small">
-                            {formatRelative(claim.submission.receivedAt, now)}
+                            {formatRelative(claim.submission.receivedAt, nowForClaim(clock, claim))}
                           </time>
                           <div className="small muted">{titleCase(claim.submission.channel)}</div>
                         </td>

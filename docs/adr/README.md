@@ -24,6 +24,7 @@ openly. Several of the "Negative" sections describe what the POC does **not** do
 | [0013](0013-insights-as-derived-read-models.md) | Process Insights are derived read models over the claim store and the ledger: computed on read, ordered by ledger sequence, never authoritative | Accepted | `src/insights/`, `src/insights/event-log.ts` |
 | [0014](0014-synthetic-proving-cohort.md) | A seeded, synthetic Proving Cohort played through the real pipeline, with its reviewer behaviour and planted effects disclosed | Accepted | `src/insights/cohort/`, `scripts/cohort.ts` |
 | [0015](0015-sourcebook-grounded-drafting.md) | The Sourcebook: one drafting task with a rule-based simulation, verified in code, that can only propose a declared control a person accepts | Accepted | `src/insights/sourcebook/` |
+| [0016](0016-public-showcase-snapshot.md) | A deploy-time showcase snapshot hydrates each empty Vercel instance once, behind a read-only notice for anonymous production visitors | Accepted | `scripts/build-showcase.ts`, `src/core/showcase.ts` |
 
 ## How the decisions fit together
 
@@ -49,6 +50,8 @@ flowchart TD
   A0005 --> A0015[0015 Sourcebook grounded drafting]
   A0002 --> A0015
   A0003 --> A0015
+  A0012 --> A0016[0016 Public showcase snapshot]
+  A0014 --> A0016
 ```
 
 ## Writing a new ADR

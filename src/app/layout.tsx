@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { ShowcaseNotice } from "@/components/ShowcaseNotice";
 import { Sidebar } from "@/components/Sidebar";
 import { loadConfig } from "@/core/config";
 import "./globals.css";
@@ -40,6 +41,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               Proof of concept — synthetic data. Not legal advice.
             </p>
             <main className="main" id="main" tabIndex={-1}>
+              <ShowcaseNotice />
               {children}
             </main>
           </div>

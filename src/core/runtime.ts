@@ -40,6 +40,7 @@ import { ORCHESTRATOR_ACTOR, Orchestrator, currentStep, isStepDone } from "./orc
 import { createPolicyRepository } from "./policy-repo";
 import { MDL_902, refreshClockStatuses } from "./regulatory";
 import type { MeridianService, SubmitOptions } from "./service";
+import { hydrateFromShowcase } from "./showcase";
 import type {
   ActorRef,
   AuditEvent,
@@ -140,9 +141,21 @@ export function createMeridian(opts: CreateMeridianOptions = {}): MeridianServic
   return new MeridianRuntime(config, () => new Date(source().getTime()));
 }
 
-/** Process-wide service built from loadConfig() — used by API routes, pages, and scripts. */
+/**
+ * Process-wide service built from loadConfig() — used by API routes, pages, and scripts. The first call copies the
+ * public showcase snapshot into the data dir when that store is empty (src/core/showcase.ts, ADR 0016).
+ */
 export function getMeridian(): MeridianService {
-  g.__meridianService ??= createMeridian({ dataDir: loadConfig().dataDir });
+  if (!g.__meridianService) {
+    const { dataDir } = loadConfig();
+    const hydration = hydrateFromShowcase(dataDir);
+    if (hydration.status === "hydrated") {
+      console.info(`[meridian] showcase snapshot (built ${hydration.builtAt}) copied into ${dataDir}: ${hydration.claims} claims, ${hydration.ledgerEvents} ledger events.`);
+    } else if (hydration.status === "failed") {
+      console.error(`[meridian] showcase snapshot not loaded: ${hydration.reason}`);
+    }
+    g.__meridianService = createMeridian({ dataDir });
+  }
   return g.__meridianService;
 }
 

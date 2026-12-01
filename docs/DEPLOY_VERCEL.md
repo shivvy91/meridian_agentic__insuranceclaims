@@ -4,6 +4,8 @@ This guide takes Meridian from a GitHub repository to a running Vercel deploymen
 
 Meridian is a proof of concept. The insurer, policies, and claimants are fictitious, and nothing here is legal advice. With no environment variables set, every deployment runs **fully offline**: the AI agents use their deterministic simulations and every external system (Stripe, Salesforce, Resend, Vercel) is an in-process mock.
 
+A production deployment is a **populated, read-only public showcase**: every page, Process Insights included, shows a synthetic history built at deploy time, and only an admin session can change anything. See [section 14](#14-public-showcase).
+
 ---
 
 ## Contents
@@ -21,6 +23,7 @@ Meridian is a proof of concept. The insurer, policies, and claimants are fictiti
 11. [Continuous integration](#11-continuous-integration)
 12. [Post-deploy checklist](#12-post-deploy-checklist)
 13. [Troubleshooting](#13-troubleshooting)
+14. [Public showcase](#14-public-showcase)
 
 ---
 
@@ -33,11 +36,14 @@ Meridian is a proof of concept. The insurer, policies, and claimants are fictiti
 | Stripe payout webhooks | `POST /api/webhooks/stripe` | Verifies `Stripe-Signature` over the raw body. |
 | Ops agent | `GET/POST /api/ops/check`, `POST /api/ops/deploy`, `GET /api/ops/deployments` | Health checks, gated deploys, deployment status. |
 | Data store | JSON files under `MERIDIAN_DATA_DIR` (default `/tmp/meridian` on Vercel) | **Ephemeral on Vercel.** Read [section 8](#8-data-persistence-tmp-is-ephemeral). |
+| Showcase snapshot | `showcase/`, written by `npm run vercel-build` and shipped with every server function | Copied into an empty store on first use. Read [section 14](#14-public-showcase). |
 
 ## 2. Before you start
 
 - A GitHub repository containing this project, and a Vercel account. The Hobby plan is enough: the cron runs once a day, which Hobby allows.
-- Node.js 22.12 or later if you run it locally (`package.json` → `"engines": { "node": ">=22.12" }`).
+- Node.js 22 (`package.json` → `"engines": { "node": "22.x" }`). Vercel reads `engines.node` and it overrides the
+  Project Settings Node.js version; an open-ended range such as `>=22.12` would make Vercel pick its newest Node, which
+  the test suite never runs on.
 - Optional credentials, only for the systems you want to make live: Anthropic, Stripe (sandbox), Salesforce Financial Services Cloud, Resend, a Vercel access token.
 
 Check the project locally before the first deploy. These are the same steps CI runs:
@@ -55,10 +61,10 @@ npm run build
 2. Leave the detected settings alone:
    - **Framework Preset:** Next.js. It is auto-detected, and `vercel.json` also pins `"framework": "nextjs"`.
    - **Root Directory:** the repository root, where `package.json` and `vercel.json` live.
-   - **Build / Install / Output:** use the defaults. Vercel runs `npm install` (or `npm ci`, because `package-lock.json` is present) and `next build`.
+   - **Build / Install / Output:** use the defaults. Vercel runs `npm install` (or `npm ci`, because `package-lock.json` is present), then the build command that `vercel.json` pins: `npm run vercel-build`, which builds the showcase snapshot (about a minute) and then runs `next build`. Do not override the build command in the dashboard, or the deployment starts empty ([section 14](#14-public-showcase)).
 3. **Node.js version:** go to Project → Settings → Build and Deployment → Node.js Version and choose **22.x**. Vercel also reads `engines.node` from `package.json`.
 4. **Add environment variables before the first deploy** ([section 4](#4-environment-variables)). For a public deployment, set at least `CRON_SECRET` and `MERIDIAN_ADMIN_TOKEN` for Production.
-5. Click **Deploy**. When the build finishes, open the deployment URL and click **Load demo claims** on the Command Center.
+5. Click **Deploy**. When the build finishes, open the deployment URL: the Command Center, the claims, the review queue and Process Insights are already populated from the showcase snapshot, and a visitor without an admin session sees the read-only notice.
 
 If you prefer the CLI:
 
@@ -88,6 +94,8 @@ Mark secrets as **Sensitive** when you add them in Vercel, so their values canno
 | `MERIDIAN_LIVE_INTEGRATIONS` | Per environment | No | A comma-separated opt-in list: `stripe,salesforce,email,vercel`. Leave it unset for Preview, so previews never touch real systems. |
 | `MERIDIAN_DATA_DIR` | All | No | Data directory. Defaults to `/tmp/meridian` on Vercel and `./.data` locally. |
 | `MERIDIAN_PUBLIC_BASE_URL` | Production | Recommended | Base URL used in links. Defaults to `https://$VERCEL_URL`, which is the *deployment-specific* URL. Set it to your production domain. |
+| `MERIDIAN_SHOWCASE` | All | No | `off` stops a fresh instance from copying the showcase snapshot into its empty store (it then starts empty, as before). See [section 14](#14-public-showcase). |
+| `MERIDIAN_SHOWCASE_DIR` | All | No | Where the snapshot is read from. Defaults to `showcase/` in the deployment, written by `npm run vercel-build`. |
 
 Vercel sets `VERCEL`, `VERCEL_ENV` (`production`, `preview` or `development`) and `VERCEL_URL` automatically. Do not set them yourself.
 
@@ -245,7 +253,7 @@ The POC store (`src/core/db.ts`) keeps collections as JSON files under `MERIDIAN
 
 - it is wiped when an instance is recycled (after it sits idle, on redeploys, during scale-down);
 - it is **not shared** between concurrent instances or regions, so two requests can see different claims;
-- the daily cron may land on a fresh instance and report `examined: 0`;
+- a fresh instance starts from the showcase snapshot ([section 14](#14-public-showcase)), not from what another instance holds, so the daily cron reports the snapshot's open claims, and anything an admin changed on another instance is not there;
 - a Stripe webhook may reach an instance that has never seen the claim. The update is acknowledged and lost;
 - each instance keeps its own audit hash chain. Each chain verifies on its own, but there is no single system-wide ledger.
 
@@ -269,7 +277,8 @@ The `Database` interface in `src/core/db.ts` is async on purpose. Implement it o
 | URL | Unique per deployment, behind Deployment Protection by default | Your production domain |
 | Cron | Never runs | Daily at 13:00 UTC |
 | Cron endpoint with no `CRON_SECRET` | Open | Refused (401) |
-| Data | Its own empty `/tmp` store | Its own `/tmp` store (see §8) |
+| Data | Its own `/tmp` store, hydrated from the showcase snapshot (§14) | Its own `/tmp` store, hydrated from the showcase snapshot (§8, §14) |
+| Read-only notice | Not shown | Shown to every visitor without an admin session (§14) |
 | Suggested env | No `MERIDIAN_LIVE_INTEGRATIONS` (everything mocked), its own admin token, a `CRON_SECRET` | `CRON_SECRET`, `MERIDIAN_ADMIN_TOKEN`, `MERIDIAN_PUBLIC_BASE_URL`, and the live integrations you have chosen to enable |
 
 Scope variables per environment in Project → Settings → Environment Variables. A variable added only to Production does not exist in previews.
@@ -323,9 +332,10 @@ The defaults (mock adapters, simulated LLM) count as **pass**: they mean "operat
 1. `curl -i https://<your-domain>/api/cron/sla-sweep` returns **401**, which proves the secret is enforced. With `-H "Authorization: Bearer $CRON_SECRET"` it returns **200**.
 2. Project → Settings → **Cron Jobs** lists `/api/cron/sla-sweep` with `0 13 * * *`.
 3. Set the admin cookie (§6), then on `/integrations` click **Run ops check**. Expect no failures. On Vercel, expect the *Data directory writable* warning (§8).
-4. On the Command Center, click **Load demo claims**. The claims appear, one is closed and paid straight-through, and the rest wait in `/review`.
-5. `/audit` shows the chain verification banner as **intact**.
-6. If Stripe is live: send a test event from the Stripe destination and check `/audit` for `payment.status_changed`.
+4. In a private window, open the Command Center: the KPIs, the review callout and the activity feed are populated, the read-only notice is at the top, and `/insights` shows the synthetic-cohort banner. Clicking **Load demo claims** there answers 401 (503 without `MERIDIAN_ADMIN_TOKEN`).
+5. `/audit` shows the chain verification banner as **intact** (the snapshot's ledger is the same hash chain the build verified).
+6. In the build log, the `vercel-build` step prints `✓ showcase snapshot: … claims, … ledger events`.
+7. If Stripe is live: send a test event from the Stripe destination and check `/audit` for `payment.status_changed`.
 
 ## 13. Troubleshooting
 
@@ -334,7 +344,10 @@ The defaults (mock adapters, simulated LLM) count as **pass**: they mean "operat
 | Cron returns 401 `cron_secret_not_configured` | `CRON_SECRET` is missing in Production | Add it for Production and redeploy. |
 | Manual cron call returns 401 `invalid_authorization` | Wrong or stale secret | Send exactly `Authorization: Bearer <CRON_SECRET>`. Re-copy the value without surrounding whitespace, and redeploy after changing it. |
 | The cron never runs | It is not a production deployment, `vercel.json` is not at the project root, or (on Hobby) it ran later within the hour | Check Settings → Cron Jobs and the production deployment's logs. |
-| Cron response says `examined: 0` | The invocation hit a fresh instance with an empty `/tmp` store | Expected with the POC store. Use a durable store (§8). |
+| Cron response says `examined: 0` | The instance's store is empty: `MERIDIAN_SHOWCASE=off`, no snapshot in the deployment, or an admin reset it | Expected with the POC store. See §14, or use a durable store (§8). |
+| The deployed dashboard is empty ("No claims yet") | The build did not run `npm run vercel-build` (a build-command override in the dashboard), `MERIDIAN_SHOWCASE=off`, or the instance was reset by an admin | Remove the override so `vercel.json` applies, unset `MERIDIAN_SHOWCASE`, and redeploy. The function log prints `[meridian] showcase snapshot … copied` on a cold start that hydrated. |
+| Build fails with `✗ showcase build failed` | Seeding reported an error or the ledger did not verify; the build stops on purpose | Run `npm run vercel-build` locally and read the first error. |
+| `tsx: command not found` during the build | Dev dependencies were not installed (`NPM_CONFIG_PRODUCTION=true` or `npm ci --omit=dev`) | Let Vercel install dev dependencies (the default). |
 | Claims disappear, or differ between page loads | `/tmp` is per instance | §8. |
 | Stripe webhook 400 "bad signature" | Wrong `whsec_` (each destination has its own; sandbox and live differ) or a body altered in transit | Copy the destination's signing secret into `STRIPE_WEBHOOK_SECRET` and redeploy. |
 | Stripe webhook 401 | The endpoint is a protected preview URL | Use the production domain, or the protection-bypass secret (§7). |
@@ -349,3 +362,52 @@ The defaults (mock adapters, simulated LLM) count as **pass**: they mean "operat
 | Stripe webhook returns 400 `webhook_secret_not_configured` | No `STRIPE_WEBHOOK_SECRET` outside open local POC mode | Set the secret (§7). |
 | Function timeouts while seeding in `llm` mode | Many Claude calls in one request | Seed in simulated mode, or raise the route's `maxDuration` within your plan's limit. |
 | Build fails on an engine or Node error | The project's Node version is below 22.12 | Settings → Build and Deployment → Node.js Version → 22.x. |
+
+## 14. Public showcase
+
+A Vercel instance's store starts empty and dies with the instance ([section 8](#8-data-persistence-tmp-is-ephemeral)), and on a production deployment nobody without an admin session can load demo data ([section 6](#6-admin-token)). Left alone, a visitor would see an empty dashboard. Instead, every deployment ships a **showcase snapshot** that each fresh instance copies into its empty store. The design is recorded in [ADR 0016](adr/0016-public-showcase-snapshot.md).
+
+### What a visitor sees
+
+- Every page populated: the Command Center (KPIs, the review callout, the activity feed), about 70 claim files with their letters, payouts and CRM records, the review queue, the audit ledger (verified), the Process Charter with its Calibration Log and amendments, AI Ops, and all six Process Insights pages.
+- The synthetic-cohort banner on the insight pages, exactly as locally: the history is authored (scripted reviewers, planted late reviews and payout reversals), and the views demonstrate the measurements, not findings.
+- On a production deployment, without an admin session, a small notice above every page: this is a read-only public demo on synthetic data, actions need an admin session, and the README quick start is how to try everything. Buttons stay visible; a refused action shows the API's own message (401, or 503 when no admin token is configured).
+- Dates on synthetic claims read against the cohort's simulated clock, which starts on the build day and runs about seven weeks ahead (so a claim reads "received 3 weeks ago", not "in 34 days"). Claims an admin files on the site read against the real clock.
+
+### How the snapshot is built
+
+`vercel.json` pins the build command to `npm run vercel-build`, which is `tsx scripts/build-showcase.ts && next build`. The script, in a throwaway data dir, through the `MeridianService` facade, with the simulated LLM and mock integrations forced whatever the build environment holds:
+
+1. seeds the Proving Cohort (the same as `npm run cohort -- --no-sections`, default seed);
+2. loads the two Sourcebook sample documents and drafts both;
+3. files one control finding that is not a deadline as a proposed amendment (nothing is accepted);
+4. records a proving run on an open amendment;
+5. verifies the ledger, then writes every collection file and `showcase.json` (byte counts, sha256 per file, the ledger's event count and head hash) into `showcase/`.
+
+It takes about a minute and writes about 10 MB. Any seeding error, refused step or broken ledger exits 1 and fails the deployment. The snapshot is reproducible for a seed apart from event ids, hashes and dates, which follow the build day. `showcase/` is gitignored; `next.config.ts` ships it with every server function (`outputFileTracingIncludes`). A plain `npm run build` (CI, local) does not build it. Try it locally with `npm run vercel-build && npm start`.
+
+### Per-instance behaviour
+
+- The first request on a fresh instance (`getMeridian()`) copies the snapshot into `/tmp/meridian` before the store is opened, **only if that store holds no data**. It never overwrites anything. Each file is checked against the manifest first; a mismatch copies nothing.
+- It happens once per data dir. An exclusive marker file (`.showcase-hydration`) makes concurrent cold starts copy once (the others wait for it), and a store an admin has reset stays empty on that instance.
+- The copied ledger is the same hash chain the build verified, so `/audit` reports it intact. What an admin does afterwards appends to that instance's copy only: other instances, and the next instance, start again from the snapshot.
+- The daily cron sweep on a hydrated instance runs as of the real clock. While the deployment is younger than the cohort's simulated span (about seven weeks from the build day), the cohort's open clocks are all due after that, so it changes no claim and sends no letter. On an older deployment the sweep treats the open cohort claims like any other: it records their breaches and sends their status letters to the mock outbox (keep live email off on the showcase), and the ledger still verifies; redeploy to start again from a fresh snapshot. Each sweep appends one `compliance.sla_sweep` event, dated today, after events that carry the cohort's later simulated dates. Ledger order is by sequence, so that is expected, not tampering.
+- The sample policy book is rebuilt relative to each instance's start day, so a policy's displayed dates on an older snapshot drift by the days since the build. Redeploy to rebuild the snapshot; nothing else depends on it.
+
+### Acting as the owner
+
+1. Set `MERIDIAN_ADMIN_TOKEN` (Production) and redeploy ([section 6](#6-admin-token)).
+2. Open **Integrations & Ops → Admin session** and paste the token. The notice disappears for that browser and every action works, against that instance's copy.
+3. API clients send `Authorization: Bearer <token>` instead.
+
+### Environment variables for the showcase
+
+| Variable | Set it? | Why |
+|---|---|---|
+| `CRON_SECRET` | **Yes** (Production) | Without it the cron endpoint refuses every production request (§5). |
+| `MERIDIAN_ADMIN_TOKEN` | **Yes** (Production) | The only way for the owner to act on the deployed site. Without it every action answers 503 and nobody can sign in. |
+| `MERIDIAN_PUBLIC_BASE_URL` | Recommended | Your production domain, for links in letters and reports. |
+| `MERIDIAN_SHOWCASE` | No | `off` disables hydration (instances start empty). |
+| `MERIDIAN_SHOWCASE_DIR` | No | A different snapshot directory inside the deployment. |
+
+Do not set `MERIDIAN_LIVE_INTEGRATIONS` on the showcase: the snapshot is synthetic, and a live adapter would act on real systems for synthetic claims.

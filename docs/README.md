@@ -16,10 +16,11 @@ Start with the [project README](../README.md) for the quick start (`npm run demo
 
 | Document | What it covers |
 |---|---|
-| [adr/](adr/README.md) | **Architecture Decision Records 0001–0015.** Why the workflow is code-orchestrated; why code owns the numbers; simulation fallbacks; the hash-chained ledger; the Process Charter and Calibration Log; the human gate; mock-by-default integrations; Salesforce FSC mapping; Stripe idempotency and webhooks; regulatory profiles; model configuration; the hosting and store choice; and, for Process Insights, 0013–0015 below |
+| [adr/](adr/README.md) | **Architecture Decision Records 0001–0016.** Why the workflow is code-orchestrated; why code owns the numbers; simulation fallbacks; the hash-chained ledger; the Process Charter and Calibration Log; the human gate; mock-by-default integrations; Salesforce FSC mapping; Stripe idempotency and webhooks; regulatory profiles; model configuration; the hosting and store choice; for Process Insights, 0013–0015 below; and the public showcase snapshot (0016) |
 | [ADR 0013](adr/0013-insights-as-derived-read-models.md) | Process Insights as derived read models over the ledger |
 | [ADR 0014](adr/0014-synthetic-proving-cohort.md) | The synthetic Proving Cohort and its limits |
 | [ADR 0015](adr/0015-sourcebook-grounded-drafting.md) | The Sourcebook: grounded drafting with code-side verification |
+| [ADR 0016](adr/0016-public-showcase-snapshot.md) | The public showcase: a deploy-time snapshot that hydrates each empty Vercel instance, the read-only notice, and the two clocks |
 | [agents/](agents/README.md) | **Agent cards**, one per agent (intake, verification, assayer, comms, payment, crm, compliance, ops): owned steps, inputs and outputs (with type links), LLM task and effort, fallback, guardrails, failure modes, human oversight points, metrics, code map, tests |
 | [DATA_MODEL.md](DATA_MODEL.md) | `ClaimRecord` anatomy with a trimmed real example from `npm run demo`; claim and step state machines; the audit event schema and hash-chain formula; the SLA clock lifecycle; the Salesforce FSC object mapping (field names unverified against a live org) |
 | [API.md](API.md) | Every route under `src/app/api`: method, path, auth (admin guard and CSRF check, signed session cookie, cron secret, Stripe signature), request schemas, response shapes, error codes, example `curl` |

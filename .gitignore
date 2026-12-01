@@ -2,6 +2,9 @@ node_modules/
 .next/
 out/
 .data/
+# Public showcase snapshot: a build artifact of `npm run vercel-build` (ADR 0016)
+showcase/
+showcase.tmp-*/
 *.tsbuildinfo
 next-env.d.ts
 .env

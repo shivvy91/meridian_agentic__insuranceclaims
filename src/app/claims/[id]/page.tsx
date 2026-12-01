@@ -28,6 +28,7 @@ import type { CrmRecord } from "@/core/integrations";
 import type { MeridianService } from "@/core/service";
 import type { ClaimRecord } from "@/core/types";
 import { getScenario } from "@/data/scenarios";
+import { displayClock, nowForClaim } from "@/lib/display-clock";
 import { claimAmountCents, claimantName, latestGrade, lossType, policyNumber } from "@/lib/claims-view";
 import { formatDateTime, titleCase } from "@/lib/format";
 
@@ -135,8 +136,9 @@ export default async function ClaimFilePage({ params }: { params: PageParams }) 
   const claim = await svc.getClaim(id);
   if (!claim) notFound();
 
-  const [charter, events, crm, policies] = await Promise.all([svc.getCharter(), svc.listAudit({ claimId: id }), loadCrm(svc, id), svc.policies()]);
-  const now = new Date();
+  const [charter, events, crm, policies, cohort] = await Promise.all([svc.getCharter(), svc.listAudit({ claimId: id }), loadCrm(svc, id), svc.policies(), svc.cohortStatus()]);
+  // A synthetic claim's clocks read against the cohort's simulated clock, a real claim's against the wall clock.
+  const now = nowForClaim(displayClock(new Date(), cohort, [claim]), claim);
   const agentNames: Record<string, string> = Object.fromEntries(svc.agents().map((a) => [a.id, a.name]));
   const overlay = buildCharterOverlay(claim, charter);
   const grade = latestGrade(claim);

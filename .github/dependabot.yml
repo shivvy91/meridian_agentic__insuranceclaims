@@ -17,6 +17,14 @@ updates:
       minor-and-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # @types/node must describe the oldest Node we run, not the newest: package.json says "node": ">=22.12" and
+      # CI (and the Vercel project setting) use 22.x. A newer major declares APIs Node 22 lacks (for example
+      # crypto.randomUUIDv7, fs.mkdtempDisposableSync, the URLPattern global), so `tsc` passes and the call throws at
+      # runtime. 22.x minor and patch releases still arrive through the group above. Raise this together with
+      # engines.node, the CI Node version and the Vercel Node.js Version setting.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   # GitHub Actions used by .github/workflows/*.yml.
   - package-ecosystem: "github-actions"
