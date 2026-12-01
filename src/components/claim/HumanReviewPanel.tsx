@@ -13,10 +13,12 @@ import { formatCents } from "@/lib/format";
 import {
   DECISION_OPTIONS,
   REASON_CODES,
+  THIRD_PARTY_PAYMENT_REFUSAL,
   type ReasonCode,
   type ReviewField,
   type ReviewFormState,
   centsToDollarInput,
+  decisionUnavailableReason,
   suggestedReasonCode,
   validateReviewForm,
 } from "./review-form";
@@ -31,6 +33,8 @@ export interface HumanReviewPanelProps {
   exclusions: { provision: string; reason: string }[];
   /** Prefilled request-for-information checklist (intake.missingInformation). */
   missingInformation: string[];
+  /** The claimant is a third party: approve and adjust are not available (the gate refuses them). */
+  thirdPartyClaimant?: boolean;
 }
 
 const REVIEWER_STORAGE_KEY = "meridian.reviewer";
@@ -43,7 +47,8 @@ const SUBMIT_LABEL: Record<HumanDecision, string> = {
 };
 
 export function HumanReviewPanel(props: HumanReviewPanelProps) {
-  const { claimId, status, recommendation, recommendedPayoutCents, coverage, exclusions, missingInformation } = props;
+  const { claimId, status, recommendation, recommendedPayoutCents, coverage, exclusions, missingInformation, thirdPartyClaimant = false } = props;
+  const formContext = { coverageLimitCents: coverage?.limitCents, thirdPartyClaimant };
   const router = useRouter();
   const uid = useId();
   const fieldId = (name: string) => `${uid}-${name}`;
@@ -85,7 +90,7 @@ export function HumanReviewPanel(props: HumanReviewPanelProps) {
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
-    const validation = validateReviewForm(form, { coverageLimitCents: coverage?.limitCents });
+    const validation = validateReviewForm(form, formContext);
     setErrors(validation.errors);
     if (!validation.input) {
       setResult(null);
@@ -126,11 +131,15 @@ export function HumanReviewPanel(props: HumanReviewPanelProps) {
           ? "Information was requested from the claimant. Record a final decision once it arrives, or request more."
           : "The Assayer routed this claim to a person. Your decision is compared with the agent recommendation in the Calibration Log."}{" "}
         Agent recommendation: <strong>{recommendation ?? "none"}</strong>
-        {recommendedPayoutCents !== undefined && (
-          <>
-            {" "}
-            · payout <strong>{formatCents(recommendedPayoutCents)}</strong>
-          </>
+        {thirdPartyClaimant ? (
+          <> · no first-party payable amount (third-party claimant)</>
+        ) : (
+          recommendedPayoutCents !== undefined && (
+            <>
+              {" "}
+              · payout <strong>{formatCents(recommendedPayoutCents)}</strong>
+            </>
+          )
         )}
         {coverage && (
           <>
@@ -141,13 +150,20 @@ export function HumanReviewPanel(props: HumanReviewPanelProps) {
         .
       </p>
 
+      {thirdPartyClaimant && (
+        <div className="callout callout-warning" role="note">
+          <p className="callout-title">Approve and adjust are not available for this claim</p>
+          <p className="small">{THIRD_PARTY_PAYMENT_REFUSAL}</p>
+        </div>
+      )}
+
       {errorEntries.length > 0 && (
         <div className="callout callout-danger" ref={summaryRef} tabIndex={-1} role="alert">
           <p className="callout-title">Please fix {errorEntries.length === 1 ? "this issue" : `these ${errorEntries.length} issues`}:</p>
           <ul className="rv-errors">
             {errorEntries.map(([field, message]) => (
               <li key={field}>
-                <a href={`#${fieldId(field === "decision" ? "decision-approve" : field)}`}>{message}</a>
+                <a href={`#${fieldId(field === "decision" ? (thirdPartyClaimant ? "decision-deny" : "decision-approve") : field)}`}>{message}</a>
               </li>
             ))}
           </ul>
@@ -206,23 +222,27 @@ export function HumanReviewPanel(props: HumanReviewPanelProps) {
       <fieldset className="field" aria-describedby={describedBy("decision")}>
         <legend className="label">Decision</legend>
         <div className="rv-options">
-          {DECISION_OPTIONS.map((opt) => (
-            <label key={opt.value} className="rv-option" htmlFor={fieldId(`decision-${opt.value}`)}>
-              <input
-                type="radio"
-                id={fieldId(`decision-${opt.value}`)}
-                name={fieldId("decision")}
-                value={opt.value}
-                checked={form.decision === opt.value}
-                onChange={() => chooseDecision(opt.value)}
-                aria-invalid={errors.decision ? true : undefined}
-              />
-              <span>
-                <span className="rv-option-title">{opt.label}</span>
-                <span className="fact-sub">{opt.help}</span>
-              </span>
-            </label>
-          ))}
+          {DECISION_OPTIONS.map((opt) => {
+            const unavailable = decisionUnavailableReason(opt.value, formContext) !== undefined;
+            return (
+              <label key={opt.value} className="rv-option" htmlFor={fieldId(`decision-${opt.value}`)}>
+                <input
+                  type="radio"
+                  id={fieldId(`decision-${opt.value}`)}
+                  name={fieldId("decision")}
+                  value={opt.value}
+                  checked={form.decision === opt.value}
+                  onChange={() => chooseDecision(opt.value)}
+                  disabled={unavailable}
+                  aria-invalid={errors.decision ? true : undefined}
+                />
+                <span>
+                  <span className="rv-option-title">{opt.label}</span>
+                  <span className="fact-sub">{unavailable ? "Not available: the claimant is a third party (see above)." : opt.help}</span>
+                </span>
+              </label>
+            );
+          })}
         </div>
         {fieldError("decision")}
       </fieldset>

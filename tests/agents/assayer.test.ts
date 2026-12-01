@@ -42,6 +42,7 @@ import {
   clockOutstandingBreach,
   computeRuleGrade,
   compareDecision,
+  contractPayout,
   effectiveRouting,
   getActiveCharter,
   getCharterVersion,
@@ -1106,6 +1107,31 @@ describe("gradeClaim — pre-decision routing for every demo scenario", () => {
     if (claim.verification) claim.verification.recommendedPayoutCents = 318_000;
     const report = await gradeClaim(makeCtx(claim), "pre_decision");
     expect(report.dimensions.find((d) => d.key === "decision_quality")?.findings).toContainEqual(expect.stringContaining("does not reconcile"));
+  });
+
+  it("a third-party claimant is owed no first-party payout: $0 reconciles, an amount is flagged (regression: $2,900 recommended to a third party)", async () => {
+    const thirdParty = (payoutCents: number): ClaimRecord => {
+      const claim = claimAtGrade("clean-auto");
+      if (claim.intake) claim.intake.claimant = { name: "Kevin Brandt", email: "kevin.brandt@example.net", role: "third_party" };
+      if (claim.verification) Object.assign(claim.verification, { recommendation: "investigate", recommendedPayoutCents: payoutCents, recommendedReserveCents: payoutCents });
+      return claim;
+    };
+    expect(contractPayout(thirdParty(0))).toEqual({ cents: 0, formula: "no first-party payment to a third-party claimant under Collision" });
+
+    const zero = await gradeClaim(makeCtx(thirdParty(0)), "pre_decision");
+    const findings = zero.dimensions.find((d) => d.key === "decision_quality")?.findings ?? [];
+    expect(findings).toContainEqual(
+      "Payout reconciles: no first-party payment to a third-party claimant under Collision ($0.00); a third-party claim is decided under liability coverage, which is not modelled",
+    );
+    expect(findings.join(" ")).not.toContain("does not reconcile");
+    expect(zero.narrative).toContain("no first-party amount is payable to a third-party claimant, whose claim is decided under liability coverage once liability is established");
+    expect(zero.narrative).not.toContain("no payable amount can be computed until the missing facts are supplied");
+
+    // The pre-fix figure (the insured's $3,180 − $500) on a third party's claim is a payout-math finding.
+    const paid = await gradeClaim(makeCtx(thirdParty(268_000)), "pre_decision");
+    expect(paid.dimensions.find((d) => d.key === "decision_quality")?.findings).toContainEqual(
+      "Recommended payout $2,680.00 does not reconcile to no first-party payment to a third-party claimant under Collision = $0.00",
+    );
   });
 
   it("reconciles the payout with the deductible first and special limits applied", async () => {

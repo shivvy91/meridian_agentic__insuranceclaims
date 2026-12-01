@@ -36,7 +36,17 @@ import { createClaimRecord } from "@/core/claim-factory";
 import { loadConfig, type AppConfig } from "@/core/config";
 import { getDatabase } from "@/core/db";
 import { ConflictError, ValidationError } from "@/core/errors";
-import { applyHumanReview, humanReviewStep, parseHumanReviewInput, routeClaim, straightThroughBlockers, validateReviewAgainstClaim, type HitlDeps } from "@/core/hitl";
+import {
+  THIRD_PARTY_PAYMENT_REFUSAL,
+  applyHumanReview,
+  humanReviewStep,
+  isThirdPartyClaim,
+  parseHumanReviewInput,
+  routeClaim,
+  straightThroughBlockers,
+  validateReviewAgainstClaim,
+  type HitlDeps,
+} from "@/core/hitl";
 import { createLedger, type AuditLedger } from "@/core/ledger";
 import { createLlmClient } from "@/core/llm";
 import { Orchestrator, buildAgentContext, type OrchestratorDeps } from "@/core/orchestrator";
@@ -475,6 +485,78 @@ describe("applyHumanReview", () => {
     // Denials and info requests are validated elsewhere and pass through untouched.
     const deny = { reviewer: "a", decision: "deny" as const, denialProvision: "Exclusion X" };
     expect(validateReviewAgainstClaim(water, deny)).toBe(deny);
+  });
+
+  describe("a third-party claim (regression: a scripted reviewer approved $2,900 to a third party and the payment agent paid it)", () => {
+    /** A claim at the gate whose claimant intake read as a third party, with an amount on file (the gate must not trust it). */
+    async function thirdPartyAtGate(t: Harness): Promise<ClaimRecord> {
+      const claim = await t.start("water-damage-home");
+      expect(claim.status).toBe("awaiting_human");
+      expect(claim.verification?.recommendedPayoutCents).toBe(1_800_000);
+      const intake = claim.intake!;
+      return t.deps.db.collection<ClaimRecord>("claims").upsert({ ...claim, intake: { ...intake, claimant: { ...intake.claimant, role: "third_party" } } });
+    }
+
+    it.each([
+      ["approve", { reviewer: "a", decision: "approve" }],
+      ["approve with an amount", { reviewer: "a", decision: "approve", approvedPayoutCents: 290_000, reasonCode: "INVESTIGATION_CLEARED", notes: "cleared" }],
+      ["adjust", { reviewer: "a", decision: "adjust", approvedPayoutCents: 290_000, reasonCode: "OTHER", notes: "liability accepted" }],
+    ] as const)("refuses %s with the reason, records nothing and moves no money", async (_label, review) => {
+      const t = setup();
+      const claim = await thirdPartyAtGate(t);
+      const err = await applyHumanReview(t.hitl, claim, review).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(ValidationError);
+      expect((err as ValidationError).issues).toEqual([{ path: "decision", message: THIRD_PARTY_PAYMENT_REFUSAL }]);
+      expect((err as ValidationError).message).toBe(`Invalid review: decision: ${THIRD_PARTY_PAYMENT_REFUSAL}`);
+      expect(THIRD_PARTY_PAYMENT_REFUSAL).toContain("decided under the insured's liability coverage once liability is established");
+      expect(THIRD_PARTY_PAYMENT_REFUSAL).toContain("models first-party coverage only");
+      const unchanged = await t.orchestrator.loadClaim(claim.id);
+      expect(unchanged.status).toBe("awaiting_human");
+      expect(unchanged.decision).toBeUndefined();
+      expect(unchanged.payment).toBeUndefined();
+      expect(unchanged.review?.history).toEqual([]);
+      expect(unchanged.communications.map((c) => c.kind)).toEqual(["acknowledgment"]);
+      expect(h.decisions).toEqual([]);
+      expect(h.comms).toEqual([]);
+      // The pure check says the same.
+      expect(() => validateReviewAgainstClaim(unchanged, review)).toThrow(THIRD_PARTY_PAYMENT_REFUSAL);
+    });
+
+    it("still allows request_info, then a written denial citing the basis: no payment, no acceptance letter", async () => {
+      const t = setup();
+      const claim = await thirdPartyAtGate(t);
+      const items = ["A written statement of how the accident happened and who was involved"];
+      const asked = await applyHumanReview(t.hitl, claim, { reviewer: "adjuster.kim", decision: "request_info", infoRequested: items, reasonCode: "THIRD_PARTY_INFO_REQUEST" });
+      expect(asked.status).toBe("info_requested");
+      expect(h.comms.map((c) => c.kind)).toEqual(["info_request"]);
+      // Still refused once information was requested.
+      await expectValidation(applyHumanReview(t.hitl, asked, { reviewer: "adjuster.kim", decision: "approve" }), "decision");
+
+      const provision = "Liability not established — our insured is not legally responsible for the damage";
+      const done = await applyHumanReview(t.hitl, asked, { reviewer: "adjuster.kim", decision: "deny", denialProvision: provision });
+      expect(done.status).toBe("closed");
+      expect(done.decision).toMatchObject({ outcome: "denied", payoutCents: 0, provision });
+      expect(done.payment).toBeUndefined();
+      expect(stepOf(done, "payment")?.status).toBe("skipped");
+      expect(done.communications.map((c) => c.kind)).toEqual(["acknowledgment", "info_request", "decision_denial"]);
+      // Denials and information requests pass the claim check untouched.
+      const deny = { reviewer: "a", decision: "deny" as const, denialProvision: provision };
+      expect(validateReviewAgainstClaim(claim, deny)).toBe(deny);
+      const ask = { reviewer: "a", decision: "request_info" as const, infoRequested: items };
+      expect(validateReviewAgainstClaim(claim, ask)).toBe(ask);
+    });
+
+    it("an insured claimant is unaffected: isThirdPartyClaim reads intake's claimant role only", async () => {
+      const t = setup();
+      const claim = await t.start("water-damage-home");
+      expect(isThirdPartyClaim(claim)).toBe(false);
+      expect(isThirdPartyClaim({ intake: undefined })).toBe(false);
+      expect(isThirdPartyClaim(await thirdPartyAtGate(t))).toBe(true);
+      expect(validateReviewAgainstClaim(claim, { reviewer: "a", decision: "approve" })).toEqual({ reviewer: "a", decision: "approve" });
+    });
   });
 
   it("lets exactly one of two concurrent final decisions win", async () => {

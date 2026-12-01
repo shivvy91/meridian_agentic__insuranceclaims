@@ -78,6 +78,20 @@ export type ReviewField = "reviewer" | "decision" | "amount" | "provision" | "in
 export interface ReviewFormContext {
   /** Matched coverage limit; adjusted amounts above it are rejected (the server enforces the same). */
   coverageLimitCents?: number;
+  /** The claimant is a third party: approve and adjust are refused (the server enforces the same). */
+  thirdPartyClaimant?: boolean;
+}
+
+/**
+ * Why approve and adjust are refused on a third-party claim. Verbatim copy of THIRD_PARTY_PAYMENT_REFUSAL in
+ * src/core/hitl.ts (this module stays free of server imports); a test pins them equal.
+ */
+export const THIRD_PARTY_PAYMENT_REFUSAL =
+  "The claimant is a third party, not the insured. A third-party claim is decided under the insured's liability coverage once liability is established; this proof of concept models first-party coverage only, so it cannot be approved or paid here. Deny it citing the basis relied on, or request information.";
+
+/** Why a decision is not available for this claim (shown before submit), or undefined when it is. */
+export function decisionUnavailableReason(decision: HumanDecision, ctx: ReviewFormContext = {}): string | undefined {
+  return ctx.thirdPartyClaimant && (decision === "approve" || decision === "adjust") ? THIRD_PARTY_PAYMENT_REFUSAL : undefined;
 }
 
 export interface ReviewValidation {
@@ -104,6 +118,11 @@ export function validateReviewForm(state: ReviewFormState, ctx: ReviewFormContex
   if (state.notes.length > MAX_NOTES) errors.notes = `Notes must be ${MAX_NOTES.toLocaleString("en-US")} characters or fewer.`;
   if (!state.decision) {
     errors.decision = "Choose a decision.";
+    return { errors };
+  }
+  const unavailable = decisionUnavailableReason(state.decision, ctx);
+  if (unavailable) {
+    errors.decision = unavailable;
     return { errors };
   }
 

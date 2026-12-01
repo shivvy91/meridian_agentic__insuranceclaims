@@ -122,12 +122,19 @@ export function VerificationPanel({ claim }: { claim: ClaimRecord }) {
             </tbody>
           </table>
         </div>
-        {math.differs && (
-          <p className="small muted">
-            The recommendation differs from the arithmetic above (<Money cents={math.computedPayoutCents} />) because coverage was not confirmed for this loss; a
-            non-covered claim pays $0.
-          </p>
-        )}
+        {math.differs &&
+          (claim.intake?.claimant.role === "third_party" && v.covered ? (
+            <p className="small muted">
+              No first-party amount is payable: the claimant is a third party. The arithmetic above (<Money cents={math.computedPayoutCents} />) is the insured&apos;s
+              own coverage, shown for reference. A third-party claim is decided under the insured&apos;s liability coverage once liability is established; this proof of
+              concept models first-party coverage only.
+            </p>
+          ) : (
+            <p className="small muted">
+              The recommendation differs from the arithmetic above (<Money cents={math.computedPayoutCents} />) because coverage was not confirmed for this loss; a
+              non-covered claim pays $0.
+            </p>
+          ))}
       </div>
 
       <div className="stack-sm">

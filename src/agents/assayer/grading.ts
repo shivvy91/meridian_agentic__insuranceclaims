@@ -317,6 +317,8 @@ export function contractPayout(claim: ClaimRecord): ContractPayout | undefined {
   const v = claim.verification;
   const cov = v?.coverageMatched;
   if (!v || !cov || !claim.intake) return undefined;
+  // The insured's first-party coverage pays the insured: a third-party claimant is owed nothing under it.
+  if (claim.intake.claimant.role === "third_party") return { cents: 0, formula: `no first-party payment to a third-party claimant under ${cov.name}` };
   const loss = Math.max(0, claim.intake.estimatedLossCents);
   const applied = v.specialLimitsApplied ?? [];
   const subLimited = loss - applied.reduce((sum, a) => sum + a.subjectLossCents, 0) + applied.reduce((sum, a) => sum + a.limitCents, 0);
@@ -374,7 +376,9 @@ function decisionQualityDimension(input: GradeInput): Scorecard {
   const expected = v.covered ? contractPayout(claim) : undefined;
   if (cov && expected && !issues.some((i) => i.code === "payout_math")) {
     card.note(
-      expected.cents === v.recommendedPayoutCents
+      claim.intake?.claimant.role === "third_party"
+        ? `Payout reconciles: ${expected.formula} (${formatCents(v.recommendedPayoutCents)}); a third-party claim is decided under liability coverage, which is not modelled`
+        : expected.cents === v.recommendedPayoutCents
         ? `Payout reconciles: ${expected.formula} = ${formatCents(v.recommendedPayoutCents)} under ${cov.name}`
         : `Payout ${formatCents(v.recommendedPayoutCents)} computed on the lower documented amount (amounts conflict); on the claimed amount it would be ${expected.formula} = ${formatCents(expected.cents)}`,
     );
@@ -721,7 +725,9 @@ function verificationSentence(claim: ClaimRecord): string {
     const payable =
       v.recommendedPayoutCents > 0
         ? `${formatCents(v.recommendedPayoutCents)} would be payable${cov ? ` under ${cov.name}` : ""} if the claim is substantiated`
-        : "no payable amount can be computed until the missing facts are supplied";
+        : claim.intake?.claimant.role === "third_party" && v.covered
+          ? "no first-party amount is payable to a third-party claimant, whose claim is decided under liability coverage once liability is established"
+          : "no payable amount can be computed until the missing facts are supplied";
     return `Verification recommends investigation with ${signals}; ${payable}.`;
   }
   return `Verification recommends approval of ${formatCents(v.recommendedPayoutCents)}${cov ? ` under ${cov.name} (${cov.code})` : ""} with ${signals}.`;

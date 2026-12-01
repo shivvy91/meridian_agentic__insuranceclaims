@@ -118,7 +118,11 @@ function PayoutTile({ claim }: { claim: ClaimRecord }) {
   ) : (
     "Not verified yet"
   );
-  if (!claim.decision) return <KpiTile label="Recommended payout" value={<Money cents={v?.recommendedPayoutCents} />} hint={v ? <>Decision pending · <RecommendationBadge recommendation={v.recommendation} /></> : "Not verified yet"} tone="info" />;
+  if (!claim.decision) {
+    // A third-party claimant is owed nothing under the insured's first-party coverage (verification records $0 and why).
+    const pending = claim.intake?.claimant.role === "third_party" ? "Third-party claimant: no first-party payable amount" : "Decision pending";
+    return <KpiTile label="Recommended payout" value={<Money cents={v?.recommendedPayoutCents} />} hint={v ? <>{pending} · <RecommendationBadge recommendation={v.recommendation} /></> : "Not verified yet"} tone="info" />;
+  }
   const d = claim.decision;
   return (
     <KpiTile
@@ -252,6 +256,7 @@ export default async function ClaimFilePage({ params }: { params: PageParams }) 
               coverage={v?.coverageMatched ? { name: v.coverageMatched.name, limitCents: v.coverageMatched.limitCents } : undefined}
               exclusions={v?.exclusionsTriggered ?? []}
               missingInformation={claim.intake?.missingInformation ?? []}
+              thirdPartyClaimant={claim.intake?.claimant.role === "third_party"}
             />
           )}
           {reviewable && <hr className="divider" />}

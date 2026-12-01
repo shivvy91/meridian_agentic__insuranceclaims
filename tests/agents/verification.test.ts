@@ -6,6 +6,7 @@ import { intakeStep } from "@/agents/intake";
 import { claimantMatchesHolder } from "@/agents/intake/extract";
 import {
   amountMismatchSignal,
+  buildRuleRationale,
   claimFrequencySignal,
   computePayout,
   detectDuplicate,
@@ -32,6 +33,8 @@ import {
   type RelatedClaim,
   relatedClaimSignals,
   screenExclusions,
+  THIRD_PARTY_CLAIM_REASON,
+  thirdPartyPaymentWithheld,
   triggerMentioned,
   verifyStep,
   VerificationJudgmentSchema,
@@ -46,6 +49,7 @@ import { initComplianceState } from "@/core/regulatory";
 import type { ClaimRecord, DamagedItem, FnolSubmission, FraudSignal, IntakeResult, ProcessCharter, Policy, StepId } from "@/core/types";
 import { SAMPLE_POLICIES } from "@/data/policies";
 import { DEMO_SCENARIOS, getScenario } from "@/data/scenarios";
+import { FNOL_GOLDEN } from "../../evals/datasets/fnol-golden";
 
 /* ───────────────────────────── Minimal AgentContext ───────────────────────────── */
 
@@ -149,6 +153,13 @@ async function runVerify(submission: FnolSubmission, opts: { llm?: LlmClient; pe
   const outcome = await verifyStep.run(ctx);
   await opts.persistTo?.collection<ClaimRecord>("claims").upsert(ctx.claim);
   return { claim: ctx.claim, outcome, verification: ctx.claim.verification! };
+}
+
+/** The golden FNOL of a third party claiming against our insured (its build only; no label is read). */
+function thirdPartyCase() {
+  const c = FNOL_GOLDEN.find((x) => x.id === "auto-third-party-claimant");
+  if (!c) throw new Error("golden case auto-third-party-claimant is missing");
+  return c;
 }
 
 const scenario = (id: string, base?: Date) => {
@@ -587,6 +598,48 @@ describe("evaluateClaim / finalRecommendation", () => {
     expect(typo.find((c) => c.check === "Claimant is the named insured")).toMatchObject({ passed: true, detail: expect.stringContaining("phone matches the policy") });
   });
 
+  it("a third-party claimant gets no first-party payable amount: $0 payout and reserve, the reason recorded (regression: approved for $2,900)", () => {
+    // eval auto-third-party-claimant / cohort CLM-2026-000018: rear-ended BY our insured, $3,400 estimate.
+    const auto = SAMPLE_POLICIES.find((x) => x.policyNumber === "AUTO-TX-100245")!;
+    const intake = intakeFixture({
+      claimant: { name: "Kevin Brandt", email: "kevin.brandt@example.net", role: "third_party" },
+      policyNumber: auto.policyNumber,
+      lineOfBusiness: "auto",
+      lossType: "collision",
+      estimatedLossCents: 340_000,
+      damagedItems: [{ description: "Rear bumper and trunk", category: "vehicle", estimatedCents: 340_000 }],
+    });
+    const submission = submissionFixture({ estimatedLossCents: 340_000, narrative: "Your insured rear-ended my Camry. My body shop estimate is $3,400." });
+    const f = evaluateClaim({ policy: auto, submission, intake });
+    expect(f).toMatchObject({ recommendation: "investigate", covered: true, recommendedPayoutCents: 0, recommendedReserveCents: 0 });
+    // The insured's Collision arithmetic ($3,400 − $500) stays on the findings for reference; it is not the claimant's.
+    expect(f.payout?.payoutCents).toBe(290_000);
+    expect(f.paymentWithheld).toBe(thirdPartyPaymentWithheld(intake, f.coverage));
+    expect(f.paymentWithheld).toContain("No first-party amount is payable to a third-party claimant (the Collision arithmetic is the insured's");
+    expect(f.paymentWithheld).toContain("this proof of concept models first-party coverage only");
+    expect(f.reasons).toEqual([THIRD_PARTY_CLAIM_REASON, f.paymentWithheld]);
+    const rationale = buildRuleRationale(f, intake, auto);
+    expect(rationale).toContain(`${f.paymentWithheld}.`);
+    expect(rationale).toContain("Recommendation: investigate — Claimant is a third party");
+
+    // Referred first for an indicator: still $0, and the reason still on file.
+    const flagged = evaluateClaim({ policy: auto, submission, intake, duplicateOfClaimId: "CLM-2026-000001" });
+    expect(flagged).toMatchObject({ recommendation: "investigate", recommendedPayoutCents: 0, recommendedReserveCents: 0 });
+    expect(flagged.reasons[0]).toContain("DUPLICATE_OPEN_CLAIM");
+    expect(flagged.reasons).toContain(flagged.paymentWithheld);
+
+    // Not covered for another reason (outside the period): $0 on that basis, no third-party note.
+    const lapsed = evaluateClaim({ policy: { ...auto, expirationDate: day(-10) }, submission, intake });
+    expect(lapsed).toMatchObject({ recommendation: "deny", recommendedPayoutCents: 0 });
+    expect(lapsed.paymentWithheld).toBeUndefined();
+
+    // An insured whose name check fails (no third-party role) keeps the amount: an insurable-interest question for a person.
+    const mismatch = evaluateClaim({ policy: policyFixture(), submission: submissionFixture(), intake: intakeFixture({ claimant: { name: "Sam Other", role: "insured" } }) });
+    expect(mismatch).toMatchObject({ recommendation: "investigate", recommendedPayoutCents: 400_000 });
+    expect(mismatch.paymentWithheld).toBeUndefined();
+    expect(thirdPartyPaymentWithheld({ claimant: { name: "Alex Rivera", role: "insured" } })).toBeUndefined();
+  });
+
   it("theft with Duties After Loss unmet (no police report, or no proof of ownership) → investigate, never deny", () => {
     const theft = intakeFixture({ lossType: "theft", estimatedLossCents: 90_000, damagedItems: [{ description: "Bike", category: "personal_property", estimatedCents: 90_000 }] });
     const receipt = [{ name: "receipt.pdf", kind: "invoice" as const }];
@@ -814,6 +867,17 @@ describe("verifyStep (simulated) — demo scenarios", () => {
     expect(second.verification.duplicateOfClaimId).toBeUndefined();
   });
 
+  it("third-party claimant (eval auto-third-party-claimant) → investigate with no first-party payable amount, said in the file", async () => {
+    const { verification: v, outcome, claim } = await runVerify(thirdPartyCase().build(new Date()));
+    expect(claim.intake?.claimant.role).toBe("third_party");
+    expect(v).toMatchObject({ recommendation: "investigate", covered: true, coverageMatched: { code: "COLL" }, recommendedPayoutCents: 0, recommendedReserveCents: 0, mode: "simulated" });
+    expect(v.rationale).toContain("No first-party amount is payable to a third-party claimant");
+    expect(v.rationale).toContain("a third-party claim is decided under the insured's liability coverage once liability is established");
+    expect(outcome.summary).toBe("Recommend investigate — no first-party amount payable to a third-party claimant; fraud score 0.00");
+    const completed = (await ledger.list({ claimId: claim.id })).find((e) => e.action === "verification.completed");
+    expect(completed?.detail).toMatchObject({ recommendation: "investigate", recommendedPayoutCents: 0, recommendedReserveCents: 0 });
+  });
+
   it("fails cleanly when intake has not run", async () => {
     const now = new Date();
     const ctx = makeContext(makeClaim(scenario("clean-auto", now), now), now, "verify");
@@ -867,6 +931,18 @@ describe("verifyStep (llm) — model judgment never overrides coverage rules", (
     expect(v.recommendation).toBe("approve");
     expect(v.confidence).toBeLessThanOrEqual(1);
     expect(v.recommendedPayoutCents).toBe(1_750_000);
+  });
+
+  it("a model rationale quoting the insured's arithmetic as payable to a third party gets the code's reason appended; the payout stays $0", async () => {
+    const { verification: v } = await runVerify(thirdPartyCase().build(new Date()), {
+      llm: scriptedLlm("claim.verify", judgment({ recommendation: "investigate", rationale: "Collision (COLL) responds; $2,900.00 is payable once liability is confirmed" })),
+    });
+    expect(v).toMatchObject({ mode: "llm", recommendation: "investigate", recommendedPayoutCents: 0, recommendedReserveCents: 0 });
+    expect(v.rationale).toMatch(/^Collision \(COLL\) responds; \$2,900\.00 is payable once liability is confirmed\. No first-party amount is payable to a third-party claimant .*so it sets no amount\.$/);
+    // A model approve is still a referral, with the same $0.
+    const approved = await runVerify(thirdPartyCase().build(new Date()), { llm: scriptedLlm("claim.verify", judgment()) });
+    expect(approved.verification).toMatchObject({ recommendation: "investigate", recommendedPayoutCents: 0 });
+    expect(approved.verification.rationale).toContain("No first-party amount is payable to a third-party claimant");
   });
 
   it("a model-raised high-severity indicator forces investigation", async () => {

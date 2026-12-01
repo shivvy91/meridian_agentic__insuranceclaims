@@ -32,6 +32,7 @@ import {
   cohortErrors,
   decisionClockCountsCalendarDays,
   heldDecisionDay,
+  heldReviewOutcome,
   liveIntegrations,
   readCohortStatus,
   resolveCohortOptions,
@@ -679,6 +680,30 @@ describe("scripted reviewers", () => {
     expect(text).not.toContain("FORMS");
   });
 
+  it("never clears a third-party claimant's referral, even with a payable amount on file (regression: CLM-2026-000018 approved for $2,900)", () => {
+    // A file as the pre-fix verification left it: covered, $2,900 on file, the script set to clear, no indicator.
+    const thirdParty = gateClaim({ recommendation: "investigate", recommendedPayoutCents: 290_000, proofOfLossComplete: true }, "collision", {
+      submission: { ...makeClaimFixture().submission, attachments: [{ name: "estimate.pdf", kind: "estimate" }, { name: "rear.jpg", kind: "photo" }] },
+    });
+    if (thirdParty.intake) {
+      thirdParty.intake.claimant = { name: "Kevin Brandt", email: "kevin.brandt@example.net", role: "third_party" };
+      thirdParty.intake.lineOfBusiness = "auto";
+    }
+    const insured = structuredClone(thirdParty);
+    if (insured.intake) insured.intake.claimant = { name: "Marcus Ellery", email: "marcus.ellery@example.com", role: "insured" };
+    expect(clearsReferral(insured, SCRIPT)).toBe(true);
+    expect(clearsReferral(thirdParty, SCRIPT)).toBe(false);
+    expect(scriptedDecision(thirdParty, SCRIPT)).toBeUndefined();
+    // First action and a held (late) review alike: an information request, never an approval.
+    for (const script of [SCRIPT, { ...SCRIPT, requestInfoFirst: false }]) {
+      const first = scriptedFirstAction(thirdParty, script);
+      expect(first).toMatchObject({ decision: "request_info", reasonCode: REASON_CODES.thirdPartyRequest, infoRequested: ["A written statement of how the accident happened and who was involved"] });
+      expect(validateReviewAgainstClaim(thirdParty, parseHumanReviewInput(first))).toEqual(parseHumanReviewInput(first));
+    }
+    // Had the script approved, the gate would refuse it.
+    expect(() => validateReviewAgainstClaim(thirdParty, { reviewer: "cohort-reviewer-2", decision: "approve", reasonCode: REASON_CODES.cleared })).toThrow(/third party/);
+  });
+
   it("marks every review as scripted, so nobody reads it as an adjuster's judgment", () => {
     const claims = [
       gateClaim(),
@@ -694,6 +719,33 @@ describe("scripted reviewers", () => {
 });
 
 /* ───────────────────────────── Holding a review past its clock ───────────────────────────── */
+
+describe("heldReviewOutcome", () => {
+  const held = (id: string, status: ClaimRecord["status"], role: "insured" | "third_party", clockStatus: "breached" | "met" = "breached"): ClaimRecord => {
+    const claim = gateClaim({ recommendation: "investigate" }, "collision", { id, status });
+    if (claim.intake) claim.intake.claimant = { name: "Kevin Brandt", role };
+    claim.compliance.clocks = [{ ...makeClock("decision_21d", "2026-12-07T12:00:00.000Z", profileForState("TX")), status: clockStatus }];
+    return claim;
+  };
+
+  it("is empty when every held review ended in a decision", () => {
+    expect(heldReviewOutcome([])).toBe("");
+    expect(heldReviewOutcome([held("CLM-2026-000019", "closed", "insured"), held("CLM-2026-000057", "closed", "insured")])).toBe("");
+  });
+
+  it("says a held third-party referral got a late information request, not a decision, and is still waiting with its clock breached", () => {
+    expect(heldReviewOutcome([held("CLM-2026-000019", "closed", "insured"), held("CLM-2026-000018", "info_requested", "third_party")])).toBe(
+      "The held action on CLM-2026-000018 was an information request, not a decision: a referral the script does not clear (a third-party claimant's). Its decision clock is recorded as breached and the claim is still waiting (status info_requested), with no decision on file.",
+    );
+  });
+
+  it("reads several waiting claims, and an unbreached clock, off the claim files", () => {
+    expect(heldReviewOutcome([held("CLM-2026-000057", "info_requested", "insured", "met"), held("CLM-2026-000018", "info_requested", "third_party")])).toBe(
+      "The held action on CLM-2026-000018, CLM-2026-000057 were information requests, not decisions: referrals the script does not clear. 1 of their 2 decision clocks is recorded as breached and the claims are still waiting (status info_requested), with no decision on file.",
+    );
+    expect(heldReviewOutcome([held("CLM-2026-000018", "info_requested", "third_party", "met")])).toContain("Its decision clock is not recorded as breached");
+  });
+});
 
 describe("heldDecisionDay", () => {
   const plan = planCohort(7, 2);

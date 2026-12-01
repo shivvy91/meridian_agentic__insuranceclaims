@@ -59,6 +59,7 @@ export function buildRuleRationale(findings: RuleFindings, intake: IntakeResult,
     out.push(sentence(`Policy ${policy.policyNumber} (${LOB_LABELS[policy.lineOfBusiness]}, ${policy.state}, status ${policy.status}): ${detail}`));
     if (findings.coverage && findings.payout) {
       const p = findings.payout;
+      // A third-party claimant's figure is explained by the paymentWithheld sentence that follows.
       const payable = findings.covered ? "" : " (not payable on these facts)";
       const basis = findings.lossBasis.supported
         ? ` (computed on the documented ${formatUsd(p.lossCents)}, the lower of the conflicting figures — ${formatUsd(findings.lossBasis.claimedCents)} was claimed)`
@@ -72,6 +73,7 @@ export function buildRuleRationale(findings: RuleFindings, intake: IntakeResult,
       out.push(
         `The ${peril} peril falls under ${findings.coverage.name} (${findings.coverage.code}): loss ${formatUsd(p.lossCents)}${basis} less the ${formatUsd(p.deductibleCents)} deductible = ${formatUsd(p.netOfDeductibleCents)}${cap}${payable}.`,
       );
+      if (findings.paymentWithheld) out.push(sentence(findings.paymentWithheld));
     } else {
       out.push(`No coverage part on the policy responds to the ${peril} peril.`);
     }
@@ -181,7 +183,9 @@ export function reconcileVerification(input: ReconcileInput): VerificationResult
           : "risk indicators require investigation";
     rationale = `${sentence(rationale)} Final recommendation set to ${recommendation} — ${sentence(why)}`;
   }
-  rationale = rationale.slice(0, MAX_RATIONALE_CHARS);
+  // The model's prose may quote the insured's arithmetic as payable; the claim file always says why it is not.
+  const withheld = fromModel && findings.paymentWithheld && !rationale.includes(findings.paymentWithheld) ? ` ${sentence(findings.paymentWithheld)}` : "";
+  rationale = `${(withheld ? sentence(rationale) : rationale).slice(0, MAX_RATIONALE_CHARS - withheld.length)}${withheld}`;
 
   return {
     policyFound: findings.policyFound,
@@ -207,11 +211,11 @@ export function reconcileVerification(input: ReconcileInput): VerificationResult
   };
 }
 
-function outcomeSummary(v: VerificationResult): string {
+function outcomeSummary(v: VerificationResult, paymentWithheld: boolean): string {
   const score = `fraud score ${v.fraudScore.toFixed(2)}`;
   if (v.recommendation === "deny") return `Recommend deny — ${v.exclusionsTriggered[0]?.provision ?? "no coverage"}; ${score}`;
   const coverage = v.coverageMatched ? ` under ${v.coverageMatched.name} (${v.coverageMatched.code})` : "";
-  const amount = `payable ${formatUsd(v.recommendedPayoutCents)}${coverage}`;
+  const amount = paymentWithheld ? "no first-party amount payable to a third-party claimant" : `payable ${formatUsd(v.recommendedPayoutCents)}${coverage}`;
   if (v.recommendation === "approve") return `Recommend approve — ${amount}; ${score}`;
   const indicators = v.fraudSignals.length ? `; indicators ${v.fraudSignals.map((s) => s.code).join(", ")}` : "";
   return `Recommend investigate — ${amount}; ${score}${indicators}`;
@@ -298,6 +302,6 @@ export const verifyStep: StepHandler = {
       regulatoryRefs: verification.recommendation === "deny" ? [MDL_902.decision] : undefined,
     });
 
-    return { status: "completed", summary: outcomeSummary(verification), mode: result.mode };
+    return { status: "completed", summary: outcomeSummary(verification, findings.paymentWithheld !== undefined), mode: result.mode };
   },
 };

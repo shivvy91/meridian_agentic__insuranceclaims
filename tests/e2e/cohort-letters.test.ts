@@ -34,25 +34,66 @@ describe("the full Proving Cohort: counts and information-request letters", () =
     claims = (await meridian.listClaims()).sort((a, b) => a.id.localeCompare(b.id));
   }, FULL_COHORT_TIMEOUT_MS);
 
-  it("keeps its counts: 70 claims, 49 scripted reviews (29 decisions, 20 information requests), 48 closed, 22 open, 11 denials", () => {
+  it("keeps its counts: 70 claims, 49 scripted reviews (28 decisions, 21 information requests), 47 closed, 23 open, 11 denials", () => {
+    // Updated (third-party fix): CLM-2026-000018 is no longer approved and paid; its held review is an information
+    // request (was 29 decisions, 20 requests, 48 closed, 22 open, 18 waiting on information).
     expect(result.claims).toBe(70);
     expect(claims).toHaveLength(70);
     expect(result.reviews).toBe(49);
     const history = claims.flatMap((c) => c.review?.history ?? []);
     expect(history).toHaveLength(49);
-    expect(history.filter((h) => h.decision === "request_info")).toHaveLength(20);
-    expect(history.filter((h) => h.decision !== "request_info")).toHaveLength(29);
+    expect(history.filter((h) => h.decision === "request_info")).toHaveLength(21);
+    expect(history.filter((h) => h.decision !== "request_info")).toHaveLength(28);
     const status = (s: ClaimRecord["status"]) => claims.filter((c) => c.status === s);
-    expect(status("closed")).toHaveLength(48);
-    expect(status("info_requested")).toHaveLength(18);
+    expect(status("closed")).toHaveLength(47);
+    expect(status("info_requested")).toHaveLength(19);
     expect(status("awaiting_human")).toHaveLength(4);
     for (const c of status("awaiting_human")) expect(c.review?.history ?? [], c.id).toEqual([]);
     expect(claims.filter((c) => c.decision?.outcome === "denied")).toHaveLength(11);
+    expect(claims.filter((c) => c.decision?.outcome === "approved")).toHaveLength(36);
+  });
+
+  it("never approves, pays or writes an acceptance to a third-party claimant; the held third-party review stays an open, breached clock", () => {
+    const thirdParty = claims.filter((c) => c.intake?.claimant.role === "third_party");
+    expect(thirdParty.map((c) => [c.id, c.submission.scenario])).toEqual([
+      ["CLM-2026-000018", "cohort:A:auto-third-party-claimant"],
+      ["CLM-2026-000036", "cohort:B:auto-third-party-claimant"],
+    ]);
+    for (const c of thirdParty) {
+      expect(c.verification, c.id).toMatchObject({ recommendation: "investigate", covered: true, recommendedPayoutCents: 0, recommendedReserveCents: 0 });
+      expect(c.verification?.rationale, c.id).toContain("No first-party amount is payable to a third-party claimant");
+      expect(c.status, c.id).toBe("info_requested");
+      expect(c.decision, c.id).toBeUndefined();
+      expect(c.payment, c.id).toBeUndefined();
+      expect(c.review?.history.map((h) => h.decision), c.id).toEqual(["request_info"]);
+      expect(letters(c, "decision_acceptance"), c.id).toEqual([]);
+      expect(letters(c, "payment_confirmation"), c.id).toEqual([]);
+      for (const m of c.communications) expect(flat(m.bodyText), `${c.id} ${m.kind}`).not.toMatch(/your deductible|your Collision limit|your coverage limit|paying up to/i);
+    }
+
+    // CLM-2026-000018 is still one of the three planted late reviews: its late action was the information request,
+    // after the decision due date, so the decision clock stays breached (never met) and the breach is still recorded.
+    const held = result.status.plantedEffects?.find((l) => /held until after the decision due date/.test(l)) ?? "";
+    expect(held.match(/CLM-\d{4}-\d{6}/g)).toEqual(["CLM-2026-000018", "CLM-2026-000019", "CLM-2026-000057", "CLM-2026-000018"]);
+    expect(held).toContain(
+      "The held action on CLM-2026-000018 was an information request, not a decision: a referral the script does not clear (a third-party claimant's). Its decision clock is recorded as breached and the claim is still waiting (status info_requested), with no decision on file.",
+    );
+    const clm18 = claims.find((c) => c.id === "CLM-2026-000018");
+    const clock = clm18?.compliance.clocks.find((k) => k.key === "decision_21d");
+    expect(clock).toMatchObject({ status: "breached" });
+    expect(clock?.satisfiedAt).toBeUndefined();
+    expect(clock?.extendedAt).toBeUndefined();
+    expect(Date.parse(clm18?.review?.history[0]?.decidedAt ?? "")).toBeGreaterThan(Date.parse(clock?.dueAt ?? ""));
+    expect(clm18?.review?.history[0]?.reasonCode).toBe(REASON_CODES.thirdPartyRequest);
+    // The three planted breaches are still the only breached decision clocks in the cohort.
+    const breached = claims.filter((c) => c.compliance.clocks.some((k) => k.key === "decision_21d" && k.status === "breached")).map((c) => c.id);
+    expect(breached).toEqual(["CLM-2026-000018", "CLM-2026-000019", "CLM-2026-000057"]);
+    for (const id of ["CLM-2026-000019", "CLM-2026-000057"]) expect(claims.find((c) => c.id === id)?.status, id).toBe("closed");
   });
 
   it("never asks for a proof of loss that is on file, and the request never contradicts the acknowledgment", () => {
     const asked = claims.filter((c) => requests(c).length > 0);
-    expect(asked).toHaveLength(20);
+    expect(asked).toHaveLength(21);
     let onFileCount = 0;
     for (const c of asked) {
       const items = requests(c).flatMap((h) => h.infoRequested ?? []);
@@ -172,7 +213,7 @@ describe("the full Proving Cohort: counts and information-request letters", () =
 
   it("asks the third-party claimant for what a liability claim needs, under its own reason code, with no proof of loss", () => {
     const thirdParty = claims.filter((c) => c.intake?.claimant.role === "third_party" && requests(c).length > 0);
-    expect(thirdParty.map((c) => c.submission.scenario)).toEqual(["cohort:B:auto-third-party-claimant"]);
+    expect(thirdParty.map((c) => c.submission.scenario)).toEqual(["cohort:A:auto-third-party-claimant", "cohort:B:auto-third-party-claimant"]);
     for (const c of thirdParty) {
       expect(requests(c).map((h) => h.reasonCode)).toEqual([REASON_CODES.thirdPartyRequest]);
       expect(requests(c)[0]?.infoRequested).toEqual(infoRequestItems(c));
@@ -187,22 +228,22 @@ describe("the full Proving Cohort: counts and information-request letters", () =
     }
   });
 
-  it("describes the 18 waiting referrals by what binds each claimant, counted from the claim files", () => {
+  it("describes the 19 waiting referrals by what binds each claimant, counted from the claim files", () => {
     const waiting = claims.filter((c) => c.status === "info_requested");
-    expect(waiting).toHaveLength(18);
+    expect(waiting).toHaveLength(19);
     const insureds = waiting.filter((c) => c.intake?.claimant.role !== "third_party");
     const property = insureds.filter((c) => c.intake?.lineOfBusiness === "homeowners" || c.intake?.lineOfBusiness === "renters");
     const auto = insureds.filter((c) => c.intake?.lineOfBusiness === "auto");
     const thirdParty = waiting.length - insureds.length;
     const proofOfLoss = property.filter((c) => requests(c).some((h) => (h.infoRequested ?? []).some((i) => /proof of loss/i.test(i))));
-    expect([property.length, proofOfLoss.length, auto.length, thirdParty]).toEqual([15, 6, 2, 1]);
+    expect([property.length, proofOfLoss.length, auto.length, thirdParty]).toEqual([15, 6, 2, 2]);
     // A sworn proof of loss is asked only of insureds who have not sent one.
     for (const c of proofOfLoss) expect(proofOfLossOnFile(c), c.id).toBe(false);
 
     const line = result.status.plantedEffects?.find((l) => /did not clear/.test(l)) ?? "";
     expect(line.match(/CLM-\d{4}-\d{6}/g)).toEqual(waiting.map((c) => c.id));
     expect(line).toContain(
-      `Of these, 15 are homeowners or renters insureds asked for information under the policy's Duties After Loss condition, 6 of them for a signed, sworn proof of loss, which that condition allows ${PROOF_OF_LOSS_WINDOW_DAYS} days after the request to send; 2 are Personal Auto Policy insureds, whose duties condition sets no fixed period to answer; 1 is a third-party claimant asked for what a liability claim needs (the insured's duties condition does not bind a third party).`,
+      `Of these, 15 are homeowners or renters insureds asked for information under the policy's Duties After Loss condition, 6 of them for a signed, sworn proof of loss, which that condition allows ${PROOF_OF_LOSS_WINDOW_DAYS} days after the request to send; 2 are Personal Auto Policy insureds, whose duties condition sets no fixed period to answer; 2 are third-party claimants asked for what a liability claim needs (the insured's duties condition does not bind a third party).`,
     );
     expect(line).toContain("No claim was denied for unmet duties: the scripted reviewers never deny a referral they do not clear;");
     expect(line).not.toContain("the insured has to send a signed, sworn proof of loss");

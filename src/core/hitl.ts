@@ -227,6 +227,18 @@ function assertWithinCoverage(claim: ClaimRecord, review: HumanReviewInput): voi
   }
 }
 
+/**
+ * Why the gate refuses approve/adjust on a third-party claim. Mirrored verbatim in src/components/claim/review-form.ts
+ * (client-safe, no server imports); a test pins them equal.
+ */
+export const THIRD_PARTY_PAYMENT_REFUSAL =
+  "The claimant is a third party, not the insured. A third-party claim is decided under the insured's liability coverage once liability is established; this proof of concept models first-party coverage only, so it cannot be approved or paid here. Deny it citing the basis relied on, or request information.";
+
+/** The claimant is a third party claiming against our insured (intake's claimant role). */
+export function isThirdPartyClaim(claim: Pick<ClaimRecord, "intake">): boolean {
+  return claim.intake?.claimant.role === "third_party";
+}
+
 /** Coverage is not confirmed in force for the date of loss: approving anyway overrides the verification. */
 export function isCoverageOverride(claim: ClaimRecord): boolean {
   const v = claim.verification;
@@ -243,6 +255,8 @@ function zeroPayoutIsLegitimate(claim: ClaimRecord): boolean {
 
 /**
  * Checks an approve/adjust against the claim's verification and returns the review as it will be recorded.
+ *  - A third-party claim cannot be approved or adjusted at all (THIRD_PARTY_PAYMENT_REFUSAL): the only coverage
+ *    modelled is the insured's first-party coverage, which does not pay a third party. Deny or request information.
  *  - No "$0 approval" as a denial in disguise: `approve` with no amount when nothing payable was calculated is
  *    rejected, and any approval that pays $0.00 is rejected unless the loss is covered and within the deductible
  *    (otherwise the reviewer must deny in writing citing the provision relied on — MDL-902 §7A).
@@ -253,6 +267,9 @@ function zeroPayoutIsLegitimate(claim: ClaimRecord): boolean {
  */
 export function validateReviewAgainstClaim(claim: ClaimRecord, review: HumanReviewInput): HumanReviewInput {
   if (review.decision !== "approve" && review.decision !== "adjust") return review;
+  if (isThirdPartyClaim(claim)) {
+    throw new ValidationError(`Invalid review: decision: ${THIRD_PARTY_PAYMENT_REFUSAL}`, [{ path: "decision", message: THIRD_PARTY_PAYMENT_REFUSAL }]);
+  }
   assertWithinCoverage(claim, review);
   const recommended = claim.verification?.recommendedPayoutCents ?? 0;
   const payout = review.approvedPayoutCents ?? recommended;

@@ -9,7 +9,8 @@
  *
  *   verification recommends deny         deny, citing the exclusion on file or the policy-period / insuring-agreement provision
  *   verification recommends investigate  the script clears the referral (half of the scripts, and only when a payable
- *                                        amount and no high-severity indicator is on file): approve the payable amount,
+ *                                        amount and no high-severity indicator is on file, and never a third-party
+ *                                        claimant's: the gate cannot approve one): approve the payable amount,
  *                                        at once or (60%) after an information request and a 2-20 day wait;
  *                                        not cleared: request information (an insured under the policy's duties
  *                                        condition, a third-party claimant what a liability claim needs), then take no
@@ -23,6 +24,11 @@
  * period) and the cohort's whole clock is shorter than 60 days, so any such denial would come before the duty could
  * lapse: the unfair-claims-practice pattern the domain review removed from the hand-built demo. Unmet duties pend a
  * claim; they are not a reason to deny it early. A third-party claimant owes no duties under the insured's policy.
+ *
+ * A third-party claim is decided under the insured's liability coverage once liability is established. The synthetic
+ * policies carry no liability coverage and verification records no first-party amount for a third party, so the
+ * script never clears such a referral (the review gate would refuse the approval anyway): it asks the claimant for
+ * what a liability claim needs and the claim waits.
  */
 import type { Cents, ClaimRecord, HumanReviewInput } from "@/core/types";
 import type { Prng } from "./prng";
@@ -122,9 +128,12 @@ function isReferral(claim: Pick<ClaimRecord, "verification">): boolean {
   return claim.verification === undefined || claim.verification.recommendation === "investigate";
 }
 
-/** The script clears a referral: it says to, a payable amount is on file, and no high-severity indicator is. */
-export function clearsReferral(claim: Pick<ClaimRecord, "verification">, script: Pick<ReviewScript, "clearAfterInvestigation">): boolean {
-  return script.clearAfterInvestigation && hasPayableAmount(claim) && !hasHighSeverityIndicator(claim);
+/**
+ * The script clears a referral: it says to, the claimant is not a third party (whose claim the gate cannot approve), a
+ * payable amount is on file, and no high-severity indicator is.
+ */
+export function clearsReferral(claim: Pick<ClaimRecord, "verification" | "intake">, script: Pick<ReviewScript, "clearAfterInvestigation">): boolean {
+  return script.clearAfterInvestigation && !isThirdPartyClaimant(claim) && hasPayableAmount(claim) && !hasHighSeverityIndicator(claim);
 }
 
 /** Covered loss with an amount that does not exceed the deductible: the only case where approving $0.00 is valid. */

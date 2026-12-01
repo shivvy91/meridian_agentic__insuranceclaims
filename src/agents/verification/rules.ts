@@ -899,6 +899,12 @@ export interface RuleFindings {
   /** Why the rules reached the recommendation; the first entry is the primary reason. */
   reasons: string[];
   confidence: number;
+  /**
+   * Set when a coverage part responds and the loss is covered, but no first-party amount is payable to this claimant
+   * (a third party: thirdPartyPaymentWithheld). recommendedPayoutCents is then 0; `payout` still shows the insured's
+   * arithmetic for reference.
+   */
+  paymentWithheld?: string;
   recommendedPayoutCents: Cents;
   recommendedReserveCents: Cents;
 }
@@ -932,11 +938,25 @@ export function theftDutiesOutstanding(submission: FnolSubmission, intake: Pick<
  * intake). Returns the reason, or undefined when the claimant is the insured.
  */
 export function claimantIsNotTheInsured(intake: Pick<IntakeResult, "claimant">, docs: readonly DocumentCheck[]): string | undefined {
-  if (intake.claimant.role === "third_party") {
-    return "Claimant is a third party, not the named insured — a third-party claim is decided under liability coverage once liability is established, not paid under the insured's first-party coverage";
-  }
+  if (intake.claimant.role === "third_party") return THIRD_PARTY_CLAIM_REASON;
   const failed = docs.find((d) => !d.passed && /named insured/i.test(d.check));
   return failed ? `Named-insured check failed (${failed.detail}) — confirm insurable interest before any payment` : undefined;
+}
+
+export const THIRD_PARTY_CLAIM_REASON =
+  "Claimant is a third party, not the named insured — a third-party claim is decided under liability coverage once liability is established, not paid under the insured's first-party coverage";
+
+/**
+ * Why no first-party amount is payable to this claimant although a coverage part responds: the claimant is a third
+ * party. The insured's Collision / Comprehensive / Coverage A-C pays the insured; a third party's claim is a liability
+ * claim, and this proof of concept models first-party coverage only (the synthetic policies carry no liability
+ * coverage), so it sets no amount for it. Undefined for an insured claimant (a name mismatch that is not a third-party
+ * role stays an insurable-interest question: the amount stands, the gate refers it to a person).
+ */
+export function thirdPartyPaymentWithheld(intake: Pick<IntakeResult, "claimant">, coverage?: Pick<Coverage, "name">): string | undefined {
+  if (intake.claimant.role !== "third_party") return undefined;
+  const reference = coverage ? ` (the ${coverage.name} arithmetic is the insured's, shown for reference only)` : "";
+  return `No first-party amount is payable to a third-party claimant${reference}: a third-party claim is decided under the insured's liability coverage once liability is established, and this proof of concept models first-party coverage only, so it sets no amount`;
 }
 
 /** The days a loss with no exact date could have fallen on, from the narrative's time frame ("sometime last week"). */
@@ -1029,7 +1049,12 @@ export function evaluateClaim(input: RuleInput): RuleFindings {
     confidence = round2(clamp(0.95 - 0.05 * failedDocs - 0.5 * score - (intake.confidence < 0.7 ? 0.1 : 0), 0.5, 0.97));
   }
 
-  const recommendedPayoutCents = covered ? (payout?.payoutCents ?? 0) : 0;
+  // A third-party claimant is never paid under the insured's first-party coverage (code owns the number: $0, not the
+  // model). Every covered third-party claim is referred (the notInsured branch, or an earlier investigate branch), so
+  // the reason is added to whichever reasons the referral carries.
+  const paymentWithheld = covered ? thirdPartyPaymentWithheld(intake, coverage) : undefined;
+  if (paymentWithheld) reasons.push(paymentWithheld);
+  const recommendedPayoutCents = covered && !paymentWithheld ? (payout?.payoutCents ?? 0) : 0;
   return {
     policyFound: !!policy,
     inForce,
@@ -1048,8 +1073,10 @@ export function evaluateClaim(input: RuleInput): RuleFindings {
     recommendation,
     reasons,
     confidence,
+    ...(paymentWithheld ? { paymentWithheld } : {}),
     recommendedPayoutCents,
-    // Case reserve = probable ultimate payment on the facts as known; nothing is reserved for a claim the rules deny.
+    // Case reserve = probable ultimate payment on the facts as known; nothing is reserved for a claim the rules deny,
+    // nor a first-party reserve for a third party's claim (no liability exposure is modelled).
     recommendedReserveCents: recommendedPayoutCents,
   };
 }

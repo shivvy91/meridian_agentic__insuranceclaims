@@ -280,6 +280,27 @@ export function waitingBreakdown(waiting: readonly ClaimRecord[]): string {
   return parts.length > 0 ? `Of these, ${parts.join("; ")}` : "";
 }
 
+/**
+ * What a held review's late action left behind when it was not a decision: a referral the script does not clear (a
+ * third-party claimant's, for one) gets its information request late and keeps waiting, so the planted breach is an
+ * open decision clock past its due date, not a late decision. Read from the claim files; empty when every held review
+ * ended in a decision.
+ */
+export function heldReviewOutcome(heldClaims: readonly ClaimRecord[]): string {
+  const waiting = heldClaims.filter((c) => c.status === "info_requested").sort((a, b) => a.id.localeCompare(b.id));
+  if (waiting.length === 0) return "";
+  const one = waiting.length === 1;
+  const breached = waiting.filter((c) => c.compliance.clocks.some((k) => k.key === "decision_21d" && k.status === "breached")).length;
+  const thirdParty = waiting.filter(isThirdPartyClaimant).length;
+  const whose = thirdParty === waiting.length ? (one ? " (a third-party claimant's)" : " (third-party claimants')") : "";
+  const clocks = one
+    ? `Its decision clock is ${breached === 1 ? "" : "not "}recorded as breached`
+    : breached === waiting.length
+      ? "Their decision clocks are recorded as breached"
+      : `${breached} of their ${waiting.length} decision clocks ${breached === 1 ? "is" : "are"} recorded as breached`;
+  return `The held action on ${waiting.map((c) => c.id).join(", ")} ${one ? "was an information request, not a decision: a referral" : "were information requests, not decisions: referrals"} the script does not clear${whose}. ${clocks} and ${one ? "the claim is" : "the claims are"} still waiting (status info_requested), with no decision on file.`;
+}
+
 async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Promise<CohortResult> {
   const started = performance.now();
   const plan = planCohort(options.seed, options.waves, options.sample);
@@ -468,12 +489,13 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
   // The 60 days are the homeowners and renters forms' period for a requested proof of loss; nothing else has one.
   const proofOfLossWithinWindow = waiting.some(requestsProofOfLoss) && oldestRequest < PROOF_OF_LOSS_WINDOW_DAYS;
   const waitingOn = waitingBreakdown(waiting);
+  const heldOutcome = heldReviewOutcome(claims.filter((c) => held.includes(c.id)));
 
   const plantedEffects: string[] = [
-    `Reviewer decisions are scripted: ${plural(reviews - infoRequests, "decision")} and ${plural(infoRequests, "information request")} by ${COHORT_REVIEWERS.map((r) => `"${r}"`).join(" and ")} follow a fixed decision table (deny when verification recommends denial; on a referral for investigation, approve the payable amount when the script clears it, after an information request in ${percent(REQUEST_INFO_RATE)} of scripts, and otherwise request information and wait for it; approve otherwise).`,
+    `Reviewer decisions are scripted: ${plural(reviews - infoRequests, "decision")} and ${plural(infoRequests, "information request")} by ${COHORT_REVIEWERS.map((r) => `"${r}"`).join(" and ")} follow a fixed decision table (deny when verification recommends denial; on a referral for investigation, approve the payable amount when the script clears it, after an information request in ${percent(REQUEST_INFO_RATE)} of scripts, and otherwise request information and wait for it, which is always the case for a third-party claimant's referral, since no first-party amount is payable to a third party; approve otherwise).`,
     "Review delays are drawn from the seeded generator: 0-4 days to a first action, 2-20 days between an information request and the follow-up (the approval of a cleared referral, or no action while the claim waits). The clock does not move within a day.",
     `${plural(betterment, "water or fire approval")} above ${money(BETTERMENT_FLOOR_CENTS)} ${betterment === 1 ? "was" : "were"} reduced by 15% with reason code ${REASON_CODES.betterment} (${percent(BETTERMENT_RATE)} of scripts do this); these corrections are what creates the Calibration Log amendment.`,
-    `${plural(held.length, "review")} of ${planned.lateReviews} planned ${held.length === 1 ? "was" : "were"} held until after the decision due date (SLA-breach deviations)${idList(held)}. So that no "more time needed" notice extended those clocks, the daily SLA sweep was skipped on days ${outages} (${plural(sweepsSkipped, "scripted outage day")}).`,
+    `${plural(held.length, "review")} of ${planned.lateReviews} planned ${held.length === 1 ? "was" : "were"} held until after the decision due date (SLA-breach deviations)${idList(held)}.${heldOutcome ? ` ${heldOutcome}` : ""} So that no "more time needed" notice extended those clocks, the daily SLA sweep was skipped on days ${outages} (${plural(sweepsSkipped, "scripted outage day")}).`,
     `${plural(reversed.length, "straight-through payout")} of ${planned.payoutReversals} planned ${reversed.length === 1 ? "was" : "were"} returned the day after payment and re-issued (rework paths)${idList(reversed)}.`,
     `${plural(leftOpen.length, "claim")} of ${planned.leftOpen} planned ${leftOpen.length === 1 ? "was" : "were"} left waiting at the human gate (work in progress)${idList(leftOpen)}.`,
     `${plural(waiting.length, "referral")} the script did not clear ${waiting.length === 1 ? "is" : "are"} waiting for the information requested (status info_requested; the daily SLA sweep sends the §7B status letters as they fall due)${idList(waiting.map((c) => c.id))}.${
