@@ -2,6 +2,7 @@
  * Pure view-model helpers for the claim file, review queue and governance pages (no React, no I/O).
  * Builds on the shared helpers in @/lib/claims-view; nothing here mutates a claim.
  */
+import { isExtended } from "@/core/regulatory";
 import type { ClaimRecord, ClaimStatus, GradeReport, SlaClock, StepId, StepState } from "@/core/types";
 import { claimAmountCents, nextDeadline } from "@/lib/claims-view";
 
@@ -45,11 +46,15 @@ export function urgencyTone(dueAt: string | undefined, now: Date): UrgencyTone {
   return ms <= URGENT_WINDOW_MS ? "warning" : "info";
 }
 
-/** Tone for a clock's current state: met → success, breached → danger, open → by urgency. */
+/**
+ * Tone for a clock's current state: met → success, breached → danger, open → by urgency. An open decision clock
+ * extended by a §7B more-time notice is info: its 21-day date no longer binds; the status-letter clocks carry the urgency.
+ */
 export function clockTone(clock: SlaClock, now: Date): UrgencyTone | "success" {
   if (clock.status === "met") return "success";
   if (clock.status === "breached") return "danger";
   if (clock.status === "not_applicable") return "neutral";
+  if (isExtended(clock)) return "info";
   return urgencyTone(clock.dueAt, now);
 }
 

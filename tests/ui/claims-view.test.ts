@@ -69,6 +69,18 @@ describe("claim view helpers", () => {
     expect(nextDeadline(allMet)).toBeUndefined();
   });
 
+  it("skips a §7A decision clock that a §7B more-time notice extended: the status-letter clock is next", () => {
+    // Decision clock due Dec 20 (now past), extended by a notice on Dec 18; the §7B letter is due Jan 13.
+    const extended = makeClaimFixture();
+    extended.compliance.clocks = extended.compliance.clocks.map((c) => (c.key === "decision_21d" ? { ...c, extendedAt: "2026-12-18T12:00:00.000Z" } : c));
+    expect(nextDeadline(extended)?.key).toBe("status_45d");
+    expect(nextDeadline(extended)?.dueAt).toBe("2027-01-13T12:00:00.000Z");
+    // A breached decision clock still counts (as in the compliance evaluation), extended or not.
+    const breached = makeClaimFixture();
+    breached.compliance.clocks = breached.compliance.clocks.map((c) => (c.key === "decision_21d" ? { ...c, status: "breached" as const, extendedAt: "2026-12-18T12:00:00.000Z" } : c));
+    expect(nextDeadline(breached)?.key).toBe("decision_21d");
+  });
+
   it("validates claim statuses", () => {
     expect(isClaimStatus("awaiting_human")).toBe(true);
     expect(isClaimStatus("pending")).toBe(false);
@@ -98,6 +110,7 @@ describe("agent view helpers", () => {
       agentMonogram({ id: id as AgentDescriptor["id"], name: "Some Agent" }),
     );
     expect(new Set(monograms).size).toBe(8);
+    expect(agentMonogram({ id: "assayer-agent", name: "Assayer Agent" })).toBe("AS");
     expect(laneClass("Systems of Record")).toBe("lane-systems-of-record");
     expect(laneClass("Intake")).toBe("lane-intake");
   });

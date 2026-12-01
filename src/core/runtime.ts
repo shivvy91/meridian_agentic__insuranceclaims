@@ -38,7 +38,7 @@ import { createLlmClient } from "./llm";
 import { computeMetrics } from "./metrics";
 import { ORCHESTRATOR_ACTOR, Orchestrator, currentStep, isStepDone } from "./orchestrator";
 import { createPolicyRepository } from "./policy-repo";
-import { MDL_902, refreshClockStatuses } from "./regulatory";
+import { MDL_902, isExtended, refreshClockStatuses } from "./regulatory";
 import type { MeridianService, SubmitOptions } from "./service";
 import { hydrateFromShowcase } from "./showcase";
 import type {
@@ -254,9 +254,14 @@ export function crmRecordRefs(crm: CrmLinks): { sobject: string; id: string }[] 
   ];
 }
 
-/** Earliest due date among clocks still running (open, or breached and unsatisfied); used for queue urgency. */
+/**
+ * Earliest due date among clocks still running (open, or breached and unsatisfied); used for queue urgency. An open
+ * decision clock extended by a §7B more-time notice is skipped: the status-letter cadence governs it.
+ */
 function nextDeadline(claim: ClaimRecord): number {
-  const due = claim.compliance.clocks.filter((c) => !c.satisfiedAt && (c.status === "open" || c.status === "breached")).map((c) => new Date(c.dueAt).getTime());
+  const due = claim.compliance.clocks
+    .filter((c) => !c.satisfiedAt && (c.status === "breached" || (c.status === "open" && !isExtended(c))))
+    .map((c) => new Date(c.dueAt).getTime());
   return due.length > 0 ? Math.min(...due) : Number.POSITIVE_INFINITY;
 }
 

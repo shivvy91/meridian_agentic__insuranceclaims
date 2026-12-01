@@ -1,7 +1,9 @@
 /**
  * MDL-902 timeliness clocks: label, regulatory reference, due date and a live countdown (open),
  * or when the clock was met / breached. `now` is the render instant (server request time).
+ * A §7A decision clock extended by a §7B more-time notice shows the extension instead of a countdown.
  */
+import { isExtended } from "@/core/regulatory";
 import type { SlaClock } from "@/core/types";
 import { Badge } from "@/components/ui";
 import { formatCountdown, formatDate, formatDateTime } from "@/lib/format";
@@ -16,6 +18,7 @@ function clockState(clock: SlaClock, now: Date): string {
   if (clock.satisfiedAt) {
     const lateMs = new Date(clock.satisfiedAt).getTime() - new Date(clock.dueAt).getTime();
     if (clock.status === "met") {
+      if (isExtended(clock) && lateMs > 0) return `Met · extended by §7B notice on ${formatDate(clock.extendedAt)}`;
       const early = Math.floor(-lateMs / DAY_MS);
       return early >= 1 ? `Met · ${plural(early, "day")} early` : "Met on time";
     }
@@ -23,6 +26,7 @@ function clockState(clock: SlaClock, now: Date): string {
     return late >= 1 ? `Breached · satisfied ${plural(late, "day")} late` : "Breached · satisfied late (< 1 day)";
   }
   if (clock.status === "breached") return `Breached · ${formatCountdown(clock.dueAt, now).toLowerCase()}`;
+  if (isExtended(clock)) return `Extended by §7B notice on ${formatDate(clock.extendedAt)} · 45-day status letters govern`;
   return formatCountdown(clock.dueAt, now);
 }
 

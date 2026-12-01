@@ -90,7 +90,7 @@ import {
 } from "@/core/runtime";
 import { scriptedRail } from "./fakes";
 import { loadConfig } from "@/core/config";
-import type { ClaimRecord } from "@/core/types";
+import type { ClaimRecord, SlaClock } from "@/core/types";
 import { DEMO_SCENARIOS, getScenario } from "@/data/scenarios";
 
 const DAY = 86_400_000;
@@ -204,6 +204,23 @@ describe("claims lifecycle", () => {
     expect(queue.map((c) => c.status).sort()).toEqual(["awaiting_human", "info_requested"]);
     // CO (calendar days) is due before DE (business days), so water comes first.
     expect(queue.map((c) => c.id)).toEqual([water.id, renters.id]);
+  });
+
+  it("ranks a claim whose §7A clock a §7B notice extended by its status-letter clock, not the stale 21-day date", async () => {
+    const dir = (await import("node:fs")).mkdtempSync((await import("node:path")).join((await import("node:os")).tmpdir(), "meridian-extended-"));
+    const { meridian, submit } = service({ dataDir: dir });
+    const water = await submit("water-damage-home");
+    const theft = await submit("suspicious-theft");
+    expect([water.status, theft.status]).toEqual(["awaiting_human", "awaiting_human"]);
+    const { getDatabase } = await import("@/core/db");
+    const at = (days: number) => new Date(T0.getTime() + days * DAY).toISOString();
+    const clock = (key: SlaClock["key"], dueDays: number, extra: Partial<SlaClock> = {}): SlaClock => ({ key, label: key, regulatoryRef: "NAIC MDL-902", startedAt: at(0), dueAt: at(dueDays), status: "open", ...extra });
+    const store = (claim: ClaimRecord, clocks: SlaClock[]) => getDatabase(dir).collection<ClaimRecord>("claims").upsert({ ...claim, compliance: { ...claim.compliance, clocks } });
+    // Water's decision clock is due on day 5 but a more-time notice on day 1 extended it; its next §7B letter is due on day 45.
+    await store(water, [clock("decision_21d", 5, { extendedAt: at(1) }), clock("status_45d", 45, { cycle: 1 })]);
+    // Theft's decision clock is unextended and due on day 20.
+    await store(theft, [clock("decision_21d", 20), clock("status_45d", 45, { cycle: 1 })]);
+    expect((await meridian.reviewQueue()).map((c) => c.id)).toEqual([theft.id, water.id]);
   });
 
   it("recordHumanReview applies HITL semantics and resumes the run", async () => {

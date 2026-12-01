@@ -2,6 +2,7 @@
  * Pure view-model helpers shared by pages, components, and API messages (no I/O, no React).
  */
 import type { AgentDescriptor } from "@/core/agent";
+import { isExtended } from "@/core/regulatory";
 import type { AgentId, ClaimRecord, ClaimStatus, ExecutionMode, GradeReport, IntegrationStatus, SlaClock } from "@/core/types";
 
 export const STATUS_LABELS: Record<ClaimStatus, string> = {
@@ -49,10 +50,14 @@ export function latestGrade(claim: ClaimRecord): GradeReport | undefined {
   return byTime(claim.grades.filter((g) => g.stage === "final")) ?? byTime(claim.grades);
 }
 
-/** The most urgent clock still running (open, or breached and not yet satisfied). */
+/**
+ * The most urgent clock still running (open, or breached and not yet satisfied). An open §7A decision clock that a
+ * timely §7B more-time notice extended is skipped: it cannot breach at its 21-day date, and the 45-day
+ * status-letter cadence governs it instead (as in refreshClockStatuses and the compliance evaluation).
+ */
 export function nextDeadline(claim: ClaimRecord): SlaClock | undefined {
   return claim.compliance.clocks
-    .filter((c) => !c.satisfiedAt && (c.status === "open" || c.status === "breached"))
+    .filter((c) => !c.satisfiedAt && (c.status === "breached" || (c.status === "open" && !isExtended(c))))
     .sort((a, b) => a.dueAt.localeCompare(b.dueAt))[0];
 }
 
@@ -97,7 +102,7 @@ export function agentName(agentId: AgentId | "human", roster: AgentDescriptor[])
 const AGENT_MONOGRAMS: Partial<Record<AgentId, string>> = {
   "intake-agent": "SU",
   "verification-agent": "VE",
-  "assayer-agent": "CG",
+  "assayer-agent": "AS",
   "crm-agent": "SF",
   "comms-agent": "CM",
   "payment-agent": "ST",

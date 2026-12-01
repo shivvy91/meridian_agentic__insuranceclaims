@@ -15,6 +15,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AppConfig } from "@/core/config";
 import type { Integrations } from "@/core/integrations";
+import { isExtended } from "@/core/regulatory";
 import type { ClaimRecord, DeploymentRecord, ExecutionMode, LedgerVerification, OpsReport } from "@/core/types";
 import { parseGitRepo } from "@/integrations/vercel/live";
 
@@ -262,14 +263,17 @@ export function llmCheck(config: AppConfig, env: OpsEnv): OpsCheck {
 
 /**
  * Open MDL-902 clocks past due as of `asOf`. Evaluated against `dueAt` rather than the stored status so a
- * time-travel SLA sweep (which marks future-dated breaches) does not pollute the real-time picture.
+ * time-travel SLA sweep (which marks future-dated breaches) does not pollute the real-time picture. An open
+ * decision clock extended by a §7B more-time notice is not counted: the 45-day status-letter cadence governs it.
  */
 export function slaBacklogCheck(claims: ClaimRecord[], asOf: Date): OpsCheck {
   const name = CHECK_NAMES.sla;
   const now = asOf.getTime();
   const open = claims.filter((c) => c.status !== "closed");
   const running = open.flatMap((c) =>
-    c.compliance.clocks.filter((k) => !k.satisfiedAt && (k.status === "open" || k.status === "breached")).map((k) => ({ claim: c, clock: k, due: Date.parse(k.dueAt) })),
+    c.compliance.clocks
+      .filter((k) => !k.satisfiedAt && (k.status === "breached" || (k.status === "open" && !isExtended(k))))
+      .map((k) => ({ claim: c, clock: k, due: Date.parse(k.dueAt) })),
   );
   const overdue = running.filter((r) => r.due < now).sort((a, b) => a.due - b.due);
   const dueSoon = running.filter((r) => r.due >= now && r.due - now <= DUE_SOON_DAYS * DAY_MS);

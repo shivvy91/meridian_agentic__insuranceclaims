@@ -21,7 +21,7 @@ import { getDatabase } from "@/core/db";
 import { ConflictError, ValidationError } from "@/core/errors";
 import type { DeployClient, Integrations } from "@/core/integrations";
 import { createLedger } from "@/core/ledger";
-import { initComplianceState } from "@/core/regulatory";
+import { extendDecisionClock, initComplianceState, markProofOfLoss, refreshClockStatuses, satisfyClock } from "@/core/regulatory";
 import type { AuditEvent, ClaimRecord, ExecutionMode, OpsReport } from "@/core/types";
 import { createMockDeployClient } from "@/integrations/vercel";
 
@@ -169,6 +169,29 @@ describe("runOpsCheck", () => {
     expect(sla.detail).not.toContain("CLM-2026-000002");
     expect(sla.detail).not.toContain("CLM-2026-000003");
     expect(report.summary).toMatch(/^No failures/);
+  });
+
+  it("does not count a §7A decision clock extended by a timely §7B more-time notice as past due (as the engine does not)", async () => {
+    // Notified 30 days ago, acknowledged, proofs of loss 28 days ago: the decision clock was due 7 days ago.
+    const decisionPastDue = (id: string, extend: boolean) => {
+      const compliance = initComplianceState({ notificationAt: ago(30 * DAY), jurisdiction: "TX" });
+      satisfyClock(compliance.clocks, "ack_15d", ago(29 * DAY));
+      markProofOfLoss(compliance, ago(28 * DAY));
+      if (extend) expect(extendDecisionClock(compliance.clocks, ago(26 * DAY))).toBeDefined();
+      return claim(id, { compliance });
+    };
+    const extended = decisionPastDue("CLM-2026-000030", true);
+    const unextended = decisionPastDue("CLM-2026-000031", false);
+    expect(refreshClockStatuses(structuredClone(extended.compliance.clocks), T0)).toEqual([]);
+    expect(refreshClockStatuses(structuredClone(unextended.compliance.clocks), T0)).toEqual(["decision_21d"]);
+
+    const alone = byName(await runOpsCheck(makeDeps({ claims: [extended] })), CHECK_NAMES.sla);
+    expect(alone).toMatchObject({ status: "pass", detail: "No MDL-902 clocks past due across 1 open claim." });
+
+    const both = byName(await runOpsCheck(makeDeps({ claims: [extended, unextended] })), CHECK_NAMES.sla);
+    expect(both.status).toBe("warn");
+    expect(both.detail).toMatch(/^1 clock past due on 1 open claim: CLM-2026-000031 decision_21d \(NAIC MDL-902 §7A\) due \d{4}-\d{2}-\d{2}, 7 days overdue/);
+    expect(both.detail).not.toContain("CLM-2026-000030");
   });
 
   it("passes the SLA check when nothing is overdue and mentions clocks due soon", async () => {
