@@ -219,6 +219,13 @@ describe("suspicious-theft — documents requested on day 0, §7B letter, Duties
     expect(denial.regulatoryRefs).toContain(MDL_902.decision);
     expect(claim.status).toBe("closed");
   });
+
+  it("the duties denial comes after the 60-day window, so the compliance check raises no premature-denial finding", () => {
+    const claim = claimOf("suspicious-theft");
+    expect(claim.compliance.findings.map((f) => f.code)).toContain("DENIAL_CITES_PROVISION");
+    expect(claim.compliance.findings.map((f) => f.code)).not.toContain("DENIAL_BEFORE_DUTY_LAPSED");
+    expect(claim.compliance.attestation?.passed).toBe(true);
+  });
 });
 
 describe("lapsed-policy — deny recommendation confirmed", () => {

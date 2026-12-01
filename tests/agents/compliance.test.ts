@@ -37,7 +37,7 @@ import { createLlmClient } from "@/core/llm";
 import { createPolicyRepository } from "@/core/policy-repo";
 import { MDL_902, initComplianceState, markProofOfLoss } from "@/core/regulatory";
 import { findingControl } from "@/agents/compliance/evaluate";
-import type { AuditEvent, ClaimRecord, ComplianceFinding, ProcessCharter, StepId, StepState } from "@/core/types";
+import type { AuditEvent, ClaimRecord, ComplianceFinding, HumanReviewInput, ProcessCharter, StepId, StepState } from "@/core/types";
 import { SAMPLE_POLICIES } from "@/data/policies";
 import { getScenario } from "@/data/scenarios";
 import { createOutboxSender } from "@/integrations/email";
@@ -363,6 +363,92 @@ describe("evaluateCompliance — §7A decisions and denials", () => {
     const findings = evaluateCompliance(claim, T0);
     expect(find(findings, "DECISION_BEFORE_PROOF_OF_LOSS")).toMatchObject({ severity: "info" });
     expect(critical(findings)).toEqual([]);
+  });
+});
+
+describe("evaluateCompliance — a denial under Duties After Loss before the duty could lapse (DENIAL_BEFORE_DUTY_LAPSED)", () => {
+  const siu = getScenario("suspicious-theft");
+  const REQUEST = siu?.preliminaryReviews?.[0]?.review as HumanReviewInput;
+  const DENIAL = siu?.scriptedReview as HumanReviewInput;
+  const LAPSED = "DENIAL_BEFORE_DUTY_LAPSED";
+
+  /**
+   * The hand-built suspicious-theft claim file: the reviewer's written request on `requestOn` (none when undefined),
+   * then the scenario's Duties After Loss denial on `deniedOn`, with its written denial letter.
+   */
+  async function dutiesDenial(deniedOn: number, requestOn: number | undefined, opts: { provision?: string; reasonCode?: string; noEmail?: boolean } = {}): Promise<ClaimRecord> {
+    const claim = baseClaim("suspicious-theft");
+    if (opts.noEmail) {
+      // No email on file and no policy to find the holder's: letters are filed as claim-file notations.
+      delete claim.submission.claimantEmail;
+      delete claim.submission.policyNumber;
+      if (claim.intake) claim.intake = { ...claim.intake, claimant: { name: "Walk-in", role: "insured" }, policyNumber: undefined };
+    }
+    claim.review = { requestedAt: T0.toISOString(), reasons: [], history: [] };
+    if (requestOn !== undefined) {
+      await sendCommunication(harness(claim).ctx("human_review", at(requestOn)), "info_request", { infoRequested: REQUEST.infoRequested });
+      claim.review.history.push({ ...REQUEST, decidedAt: at(requestOn).toISOString() });
+    }
+    const provision = opts.provision ?? (DENIAL.denialProvision as string);
+    const final = { ...DENIAL, denialProvision: provision, reasonCode: opts.reasonCode ?? DENIAL.reasonCode, decidedAt: at(deniedOn).toISOString() };
+    claim.review.history.push(final);
+    claim.review.final = final;
+    claim.decision = { outcome: "denied", payoutCents: 0, provision, decidedAt: at(deniedOn).toISOString(), decidedBy: { type: "human", id: DENIAL.reviewer } };
+    await sendCommunication(harness(claim).ctx("decision_notice", at(deniedOn)), "decision_denial");
+    return claim;
+  }
+
+  it("the hand-built scenario (requested on day 0, denied on day 61) raises no finding", async () => {
+    expect(DENIAL).toMatchObject({ decision: "deny", reasonCode: "DUTIES_AFTER_LOSS" });
+    expect(siu?.scriptedReviewAfterDays).toBe(61);
+    const findings = evaluateCompliance(await dutiesDenial(61, 0), at(61));
+    expect(codes(findings)).toContain("DENIAL_CITES_PROVISION");
+    expect(codes(findings)).not.toContain(LAPSED);
+  });
+
+  it("flags a duties denial with no written request before it, as a warning under CTRL-DENIAL-PROVISION", async () => {
+    const findings = evaluateCompliance(await dutiesDenial(0, undefined), at(0));
+    const finding = find(findings, LAPSED);
+    expect(finding).toMatchObject({ severity: "warning", ref: "Process Charter CTRL-DENIAL-PROVISION" });
+    expect(finding && findingControl(finding)).toBe("CTRL-DENIAL-PROVISION");
+    expect(finding?.detail).toContain("no written request for information reached the claimant before it");
+    expect(finding?.detail).toContain("60 days after a written request to send a signed, sworn proof of loss");
+    // A warning to follow up, not a control violation: it does not fail the attestation on its own.
+    expect(critical(findings)).not.toContain(LAPSED);
+  });
+
+  it("flags a denial inside the 60 days after the first request (the same day, a week later, day 60) and not from day 61", async () => {
+    for (const [requestOn, deniedOn] of [
+      [0, 0],
+      [0, 7],
+      [3, 63],
+    ]) {
+      const finding = find(evaluateCompliance(await dutiesDenial(deniedOn, requestOn), at(deniedOn)), LAPSED);
+      expect(finding, `requested day ${requestOn}, denied day ${deniedOn}`).toMatchObject({ severity: "warning" });
+      expect(finding?.detail).toContain(`${deniedOn - requestOn} day(s) after the first written request`);
+      expect(finding?.detail).toContain(`wait until ${at(requestOn + 61).toISOString().slice(0, 10)}`);
+    }
+    for (const deniedOn of [61, 75]) expect(codes(evaluateCompliance(await dutiesDenial(deniedOn, 0), at(deniedOn)))).not.toContain(LAPSED);
+  });
+
+  it("recognises the condition by the review's reason code or by the provision, and ignores other denials", async () => {
+    const byCode = await dutiesDenial(0, undefined, { provision: "HO-3 Section I — Conditions", reasonCode: "DUTIES_AFTER_LOSS" });
+    expect(codes(evaluateCompliance(byCode, at(0)))).toContain(LAPSED);
+    const auto = await dutiesDenial(0, undefined, { provision: "Personal Auto Policy Part E — Duties After an Accident or Loss", reasonCode: "OTHER" });
+    expect(codes(evaluateCompliance(auto, at(0)))).toContain(LAPSED);
+    const exclusion = await dutiesDenial(0, undefined, { provision: "HO-3 Section I — Exclusions (Water: flood, surface water)", reasonCode: "EXCLUSION_APPLIES" });
+    expect(codes(evaluateCompliance(exclusion, at(0)))).not.toContain(LAPSED);
+    // An approval is never a duties denial.
+    const { claim: paid } = await paidCleanAuto();
+    expect(codes(evaluateCompliance(paid, T0))).not.toContain(LAPSED);
+  });
+
+  it("a request filed only as a claim-file notation has not reached the claimant, so it does not start the period", async () => {
+    const claim = await dutiesDenial(61, 0, { noEmail: true });
+    const notation = claim.communications.find((c) => c.kind === "info_request");
+    expect(notation?.provider).toBe("claim-file-notation");
+    const finding = find(evaluateCompliance(claim, at(61)), LAPSED);
+    expect(finding?.detail).toContain(`notation ${notation?.id} is awaiting written delivery`);
   });
 });
 

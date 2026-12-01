@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { makeInsightDeps, scenarioSubmission } from "../helpers";
 import { DEFAULT_ROUTING } from "@/agents/assayer/charter";
+import { DUTIES_PROOF_OF_LOSS_DAYS } from "@/agents/compliance/evaluate";
 import { RELATED_CLAIM_SIGNAL_CODES } from "@/agents/verification/rules";
 import { CohortLoader, InsightsNav, ShareText, SyntheticBanner } from "@/components/insights/frame";
 import { ConflictError, ValidationError } from "@/core/errors";
@@ -18,7 +19,7 @@ import { parseHumanReviewInput, validateReviewAgainstClaim } from "@/core/hitl";
 import { makeClock, profileForState } from "@/core/regulatory";
 import { STATUS_LETTER_LEAD_DAYS } from "@/core/runtime";
 import type { MeridianService } from "@/core/service";
-import type { AuditEvent, CharterAmendment, ClaimRecord, CohortResult, CohortStatus, ProvingRun, VerificationResult } from "@/core/types";
+import type { AuditEvent, CharterAmendment, ClaimRecord, CohortResult, CohortStatus, HumanReviewInput, ProvingRun, VerificationResult } from "@/core/types";
 import { SAMPLE_POLICIES, buildSamplePolicies } from "@/data/policies";
 import { DEMO_SCENARIOS } from "@/data/scenarios";
 import {
@@ -51,11 +52,12 @@ import {
   BETTERMENT_FLOOR_CENTS,
   COHORT_OWNER,
   COHORT_REVIEWERS,
+  PROOF_OF_LOSS_WINDOW_DAYS,
   REASON_CODES,
   bettermentAdjusted,
+  clearsReferral,
   denialBasis,
   drawReviewScript,
-  dutiesProvision,
   infoRequestItems,
   scriptedDecision,
   scriptedFirstAction,
@@ -383,6 +385,12 @@ describe("planCohort", () => {
   it("uses the same notice lead as the SLA sweep it has to outwait", () => {
     expect(NOTICE_LEAD_DAYS).toBe(STATUS_LETTER_LEAD_DAYS);
   });
+
+  it("uses the same proof-of-loss window as the compliance check, and ends inside it", () => {
+    expect(PROOF_OF_LOSS_WINDOW_DAYS).toBe(DUTIES_PROOF_OF_LOSS_DAYS);
+    // No request the scripted reviewers make can be that old by the last simulated day, so no duty can lapse.
+    expect(planCohort(7, 2).lastDay).toBeLessThan(PROOF_OF_LOSS_WINDOW_DAYS);
+  });
 });
 
 /* ───────────────────────────── Scripted reviewers ───────────────────────────── */
@@ -442,7 +450,8 @@ function gateClaim(v: Partial<VerificationResult> = {}, lossType = "water_damage
 }
 
 /** Every scripted review has to survive the real gate's validation, not just look right. */
-function accepted(claim: ClaimRecord, review: ReturnType<typeof scriptedDecision>): ReturnType<typeof scriptedDecision> {
+function accepted(claim: ClaimRecord, review: HumanReviewInput | undefined): HumanReviewInput {
+  if (!review) throw new Error("expected a scripted review, got no action");
   return validateReviewAgainstClaim(claim, parseHumanReviewInput(review));
 }
 
@@ -467,8 +476,9 @@ describe("scripted reviewers", () => {
     expect(denialBasis(uncovered).provision).toMatch(/Insuring Agreement/);
   });
 
-  it("asks for information first on a referral when the script says so, then decides", () => {
+  it("asks for information first on a referral it clears when the script says so, and approves at once otherwise", () => {
     const claim = gateClaim({ recommendation: "investigate" });
+    expect(clearsReferral(claim, SCRIPT)).toBe(true);
     const first = scriptedFirstAction(claim, SCRIPT);
     expect(first.decision).toBe("request_info");
     expect(first.infoRequested?.length).toBeGreaterThan(0);
@@ -487,21 +497,26 @@ describe("scripted reviewers", () => {
     expect(review.approvedPayoutCents).toBeUndefined();
   });
 
-  it("after an investigation: denies under Duties After Loss when not cleared, not payable, or a high-severity indicator is on file", () => {
-    const payable = gateClaim({ recommendation: "investigate" });
-    const cases: ClaimRecord[] = [
-      payable,
-      gateClaim({ recommendation: "investigate", recommendedPayoutCents: 0 }),
-      gateClaim({ recommendation: "investigate", covered: false }),
-      gateClaim({ recommendation: "investigate", fraudSignals: [{ code: "PROMPT_INJECTION_ATTEMPT", severity: "high", detail: "x" }] }),
+  it("never denies a referral it does not clear: it always asks for information first, then takes no action and the claim waits", () => {
+    const cases: [string, ClaimRecord, ReviewScript][] = [
+      ["script does not clear", gateClaim({ recommendation: "investigate" }), { ...SCRIPT, clearAfterInvestigation: false }],
+      ["nothing payable", gateClaim({ recommendation: "investigate", recommendedPayoutCents: 0 }), SCRIPT],
+      ["not covered", gateClaim({ recommendation: "investigate", covered: false }), SCRIPT],
+      ["high-severity indicator", gateClaim({ recommendation: "investigate", fraudSignals: [{ code: "PROMPT_INJECTION_ATTEMPT", severity: "high", detail: "x" }] }), SCRIPT],
+      ["no verification on file", makeClaimFixture(), SCRIPT],
     ];
-    const scripts = [{ ...SCRIPT, clearAfterInvestigation: false }, SCRIPT, SCRIPT, SCRIPT];
-    cases.forEach((claim, i) => {
-      const review = accepted(claim, scriptedDecision(claim, scripts[i]));
-      expect(review, `case ${i}`).toMatchObject({ decision: "deny", reasonCode: REASON_CODES.duties, denialProvision: dutiesProvision(claim) });
-    });
-    expect(dutiesProvision(payable)).toMatch(/^HO-3 Section I/);
-    expect(dutiesProvision({ intake: undefined })).toMatch(/^Policy Conditions/);
+    for (const [label, claim, script] of cases) {
+      expect(clearsReferral(claim, script), label).toBe(false);
+      // Whether or not the script prefers to ask first, an uncleared referral is asked, never decided.
+      for (const requestInfoFirst of [true, false]) {
+        const first = scriptedFirstAction(claim, { ...script, requestInfoFirst });
+        expect(first, `${label}, ask first: ${requestInfoFirst}`).toMatchObject({ decision: "request_info", reasonCode: REASON_CODES.dutiesRequest, reviewer: script.reviewer });
+        expect(first.infoRequested).toEqual(infoRequestItems(claim));
+        expect(() => parseHumanReviewInput(first)).not.toThrow();
+      }
+      // The follow-up is no action: no decision, so no denial for unmet duties inside the cohort.
+      expect(scriptedDecision(claim, script), label).toBeUndefined();
+    }
   });
 
   it("removes 15% as betterment from a water or fire approval above $2,500, in whole cents", () => {
@@ -510,7 +525,7 @@ describe("scripted reviewers", () => {
     expect(review).toMatchObject({ decision: "adjust", reasonCode: REASON_CODES.betterment, approvedPayoutCents: 697_001 });
     expect(Number.isInteger(review.approvedPayoutCents)).toBe(true);
     expect(bettermentAdjusted(1_750_000)).toBe(1_487_500);
-    expect(scriptedDecision(gateClaim({ recommendedPayoutCents: 820_000 }, "fire"), SCRIPT).decision).toBe("adjust");
+    expect(scriptedDecision(gateClaim({ recommendedPayoutCents: 820_000 }, "fire"), SCRIPT)?.decision).toBe("adjust");
   });
 
   it("approves the recommended amount when betterment does not apply", () => {
@@ -537,15 +552,16 @@ describe("scripted reviewers", () => {
     expect(accepted(withinDeductible, scriptedDecision(withinDeductible, SCRIPT))).toMatchObject({ decision: "approve", approvedPayoutCents: 0, reasonCode: REASON_CODES.withinDeductible });
   });
 
-  it("denies when no verification is on file rather than guessing", () => {
+  it("asks for information when no verification is on file rather than guessing a decision", () => {
     const claim = makeClaimFixture();
-    expect(parseHumanReviewInput(scriptedDecision(claim, SCRIPT))).toMatchObject({ decision: "deny", reasonCode: REASON_CODES.duties });
+    expect(scriptedDecision(claim, SCRIPT)).toBeUndefined();
+    expect(parseHumanReviewInput(scriptedFirstAction(claim, { ...SCRIPT, requestInfoFirst: false }))).toMatchObject({ decision: "request_info", reasonCode: REASON_CODES.dutiesRequest });
   });
 
   it("stays inside the gate's limits when the claim file carries oversized or hostile text", () => {
     const hostile = `<script>alert(1)</script> ${"A".repeat(5_000)}`;
     const denied = gateClaim({ recommendation: "deny", covered: false, recommendedPayoutCents: 0, exclusionsTriggered: [{ provision: hostile, reason: "x" }] });
-    const review = parseHumanReviewInput(scriptedDecision(denied, SCRIPT));
+    const review = parseHumanReviewInput(scriptedFirstAction(denied, SCRIPT));
     expect(review.denialProvision?.length).toBeLessThanOrEqual(1_000);
 
     const referral = gateClaim({ recommendation: "investigate" });
@@ -565,7 +581,7 @@ describe("scripted reviewers", () => {
       gateClaim({ recommendedPayoutCents: 100_000 }, "collision"),
     ];
     for (const claim of claims) {
-      expect(scriptedDecision(claim, SCRIPT).notes).toMatch(/^Scripted cohort review: /);
+      expect(scriptedDecision(claim, SCRIPT)?.notes).toMatch(/^Scripted cohort review: /);
       expect(scriptedFirstAction(claim, SCRIPT).notes).toMatch(/^Scripted cohort review: /);
     }
   });
@@ -881,6 +897,7 @@ describe("seedCohort (sample of 12 builders, one wave)", () => {
     expect(seeded).toHaveLength(1);
     expect(seeded[0]).toMatchObject({ category: "ops", mode: "system", actor: { type: "system", id: "proving-cohort" }, ts: resultA.status.endsAt });
     expect(seeded[0].detail).toMatchObject({ seed: 7, waves: 1, sample: 12, claims: 12, reviews: resultA.reviews, sweeps: resultA.sweeps, payoutReversals: resultA.payoutReversals, errors: 0 });
+    expect(seeded[0].detail.awaitingInformation).toBe(claims.filter((c) => c.status === "info_requested").length);
     for (const value of Object.values(seeded[0].detail)) {
       if (typeof value === "string") expect(value.length).toBeLessThan(64);
     }
@@ -907,8 +924,12 @@ describe("seedCohort (sample of 12 builders, one wave)", () => {
     expect(some(/human_review:auto>decision_notice>payment>crm_settle>compliance_close$/), "straight-through").toBe(true);
     expect(some(/human_review:human>decision_notice>payment>/), "human approve").toBe(true);
     expect(some(/human_review:human>decision_notice>payment~>/), "human deny, payment skipped").toBe(true);
-    expect(some(/\+info>human_review:human/), "information-request loop").toBe(true);
     expect(some(/compliance_close>payment!>payment>crm_settle>compliance_close$/), "payout reversal re-issue").toBe(true);
+    // This sample's only referrals are ones the script does not clear, so its information-request loops are still
+    // open at the end: the request is the last thing on the path (the full cohort also closes two such loops).
+    const asked = claims.filter((c) => c.status === "info_requested").map((c) => shapes.get(c.id) ?? "");
+    expect(asked.length).toBeGreaterThan(0);
+    for (const shape of asked) expect(shape).toMatch(/>grade>\+info$/);
   });
 
   it("planted payout reversals are real rework: returned, re-issued as attempt 2, closed again", () => {
@@ -949,13 +970,62 @@ describe("seedCohort (sample of 12 builders, one wave)", () => {
     const openLine = resultA.status.plantedEffects?.find((line) => /left waiting at the human gate/.test(line)) ?? "";
     const openIds = openLine.match(/CLM-\d{4}-\d{6}/g) ?? [];
     expect(openIds.length).toBeGreaterThanOrEqual(1);
-    const waiting = claims.filter((c) => c.status === "awaiting_human" || c.status === "info_requested").map((c) => c.id);
+    const waiting = claims.filter((c) => c.status === "awaiting_human").map((c) => c.id);
     expect(waiting.sort()).toEqual([...openIds].sort());
     for (const id of openIds) {
       const claim = claims.find((c) => c.id === id);
       expect(claim?.review?.history).toEqual([]);
       expect(claim && decisionClockCountsCalendarDays(claim)).toBe(true);
     }
+  });
+
+  it("never denies for unmet duties: a referral the script does not clear is asked for information and left waiting", () => {
+    const plan = planCohort(OPTS.seed, OPTS.waves, OPTS.sample);
+    const scriptOf = (c: ClaimRecord) => plan.entries.find((e) => e.scenario === c.submission.scenario)?.script;
+    const dutiesDenials = claims.filter((c) => c.review?.final?.reasonCode === "DUTIES_AFTER_LOSS" || /duties after/i.test(c.decision?.provision ?? ""));
+    expect(dutiesDenials.map((c) => c.id)).toEqual([]);
+
+    const waiting = claims.filter((c) => c.status === "info_requested");
+    expect(waiting.length).toBeGreaterThan(0);
+    for (const c of waiting) {
+      const script = scriptOf(c);
+      expect(script, c.id).toBeDefined();
+      if (!script) continue;
+      expect(c.verification?.recommendation, c.id).toBe("investigate");
+      expect(clearsReferral(c, script), c.id).toBe(false);
+      // One information request, then nothing: no decision, and the letter went out.
+      expect(c.review?.history.map((h) => `${h.decision}:${h.reasonCode}`), c.id).toEqual([`request_info:${REASON_CODES.dutiesRequest}`]);
+      expect(c.review?.history[0]?.infoRequested).toEqual(infoRequestItems(c));
+      expect(c.decision).toBeUndefined();
+      expect(c.communications.filter((m) => m.kind === "info_request")).toHaveLength(1);
+    }
+
+    const line = resultA.status.plantedEffects?.find((l) => /did not clear/.test(l)) ?? "";
+    expect(line).toMatch(new RegExp(`^${waiting.length} referrals? the script did not clear (is|are) waiting for the information requested under the Duties After Loss condition`));
+    expect(line.match(/CLM-\d{4}-\d{6}/g)).toEqual(waiting.map((c) => c.id).sort());
+    const oldest = Number(/the oldest request was (\d+) days? old on the last simulated day/.exec(line)?.[1]);
+    expect(oldest).toBeLessThan(PROOF_OF_LOSS_WINDOW_DAYS);
+    expect(line).toContain("No claim was denied for unmet duties");
+  });
+
+  it("claims verification did not refer for investigation have the same outcomes as before the duties fix (same script draws)", () => {
+    // Recorded from this sample with the previous decision table, which denied an uncleared referral under the
+    // Duties After Loss condition. Only the two referrals (suspicious-theft, incomplete-renters) may differ.
+    const outcome = (c: ClaimRecord) =>
+      [c.submission.scenario, c.status, c.decision?.outcome ?? "-", c.decision?.payoutCents ?? "-", (c.review?.history ?? []).map((h) => `${h.reviewer}:${h.decision}:${h.reasonCode ?? ""}`).join(",")].join(" ");
+    expect(claims.filter((c) => c.verification?.recommendation !== "investigate").map(outcome)).toEqual([
+      "cohort:A:auto-theft-catalytic-converter closed approved 160000 ",
+      "cohort:A:auto-racing-excluded awaiting_human - - ",
+      "cohort:A:lapsed-policy closed denied 0 cohort-reviewer-1:deny:EXCLUSION_APPLIES",
+      "cohort:A:auto-collision-clean closed approved 195000 ",
+      "cohort:A:water-damage-home closed approved 1487500 cohort-reviewer-1:adjust:BETTERMENT_REMOVED",
+      "cohort:A:auto-glass-windshield closed approved 17000 ",
+      "cohort:A:auto-collision-over-stp-limit closed approved 730000 cohort-reviewer-2:approve:",
+      "cohort:A:auto-mechanical-breakdown-excluded closed denied 0 cohort-reviewer-2:deny:EXCLUSION_APPLIES",
+      "cohort:A:auto-lapsed-policy closed denied 0 cohort-reviewer-2:deny:EXCLUSION_APPLIES",
+      "cohort:A:clean-auto closed approved 268000 ",
+    ]);
+    expect(claims.filter((c) => c.verification?.recommendation === "investigate").map((c) => c.submission.scenario)).toEqual(["cohort:A:suspicious-theft", "cohort:A:incomplete-renters"]);
   });
 
   it("every review was written by a scripted reviewer and says so", () => {

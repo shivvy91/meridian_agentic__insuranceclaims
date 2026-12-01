@@ -41,7 +41,16 @@ import {
   type CohortPlanEntry,
   type WaveId,
 } from "./plan";
-import { BETTERMENT_FLOOR_CENTS, COHORT_REVIEWERS, REASON_CODES, REQUEST_INFO_RATE, BETTERMENT_RATE, scriptedDecision, scriptedFirstAction } from "./reviewers";
+import {
+  BETTERMENT_FLOOR_CENTS,
+  COHORT_REVIEWERS,
+  PROOF_OF_LOSS_WINDOW_DAYS,
+  REASON_CODES,
+  REQUEST_INFO_RATE,
+  BETTERMENT_RATE,
+  scriptedDecision,
+  scriptedFirstAction,
+} from "./reviewers";
 
 const DAY_MS = 86_400_000;
 
@@ -275,15 +284,18 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
   let sweepsSkipped = 0;
   let amendment: { id: string; provingRunId: string; version: string } | undefined;
 
-  const review = async (action: Action, build: (claim: ClaimRecord) => HumanReviewInput): Promise<HumanReviewInput | undefined> => {
+  /** Applies the scripted review `build` returns; undefined means no action (the claim keeps waiting), which is not a review. */
+  const review = async (action: Action, build: (claim: ClaimRecord) => HumanReviewInput | undefined): Promise<HumanReviewInput | undefined> => {
     const current = await sibling.getClaim(action.claimId);
     if (!current || (current.status !== "awaiting_human" && current.status !== "info_requested")) {
       errors.push(`review of ${action.claimId} (${action.entry.key}) skipped: claim is ${current?.status ?? "missing"}`);
       return undefined;
     }
     const input = build(current);
+    if (!input) return undefined;
     const after = await sibling.recordHumanReview(action.claimId, input);
     reviews += 1;
+    if (input.decision === "request_info") infoRequests += 1;
     if (input.reasonCode === REASON_CODES.betterment) betterment += 1;
     if (after.status === "failed") errors.push(`claim ${after.id} (${action.entry.key}) failed after its review`);
     return input;
@@ -304,14 +316,16 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
       if (reissued.status !== "closed") errors.push(`claim ${claimId} (${entry.key}) is ${reissued.status} after its payout was re-issued`);
       return;
     }
-    if (action.kind === "first_action") {
-      const input = await review(action, (claim) => scriptedFirstAction(claim, entry.script));
-      if (input?.decision === "request_info") {
-        infoRequests += 1;
-        at(today + entry.script.infoWaitDays, { kind: "decision", claimId, entry });
-      }
+    if (action.kind === "first_action" || action.kind === "late_decision") {
+      // A review held past its decision date decides at once where the table has a decision; a referral the script
+      // does not clear still gets the information request it needs, late.
+      const script = action.kind === "late_decision" ? { ...entry.script, requestInfoFirst: false } : entry.script;
+      const input = await review(action, (claim) => scriptedFirstAction(claim, script));
+      if (input?.decision === "request_info") at(today + entry.script.infoWaitDays, { kind: "decision", claimId, entry });
       return;
     }
+    // The follow-up to an information request: approve a referral the script clears; otherwise no action, and the
+    // claim keeps waiting for what was requested (it is never denied for unmet duties).
     await review(action, (claim) => scriptedDecision(claim, entry.script));
   };
 
@@ -406,14 +420,27 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
   }).length;
   const planned = plannedTotals(plan);
   const outages = plan.planted.sweepOutages.map((o) => dayRange(o.days)).join(" and ");
+  // Referrals the script did not clear: asked for information, then left waiting for it (never denied for unmet duties).
+  const waiting = claims.filter((c) => c.status === "info_requested").sort((a, b) => a.id.localeCompare(b.id));
+  const requestAgeDays = (c: ClaimRecord) => {
+    const asked = c.review?.history.find((h) => h.decision === "request_info")?.decidedAt;
+    return asked ? Math.floor((timeOf(plan.lastDay) - Date.parse(asked)) / DAY_MS) : 0;
+  };
+  const oldestRequest = Math.max(0, ...waiting.map(requestAgeDays));
+  const withinWindow = waiting.length > 0 && oldestRequest < PROOF_OF_LOSS_WINDOW_DAYS;
 
   const plantedEffects: string[] = [
-    `Reviewer decisions are scripted: ${plural(reviews, "review")} by ${COHORT_REVIEWERS.map((r) => `"${r}"`).join(" and ")} follow a fixed decision table (deny when verification recommends denial; on a referral for investigation, ask for information first in ${percent(REQUEST_INFO_RATE)} of scripts, then approve or deny under the Duties After Loss condition; approve otherwise). ${plural(infoRequests, "information request")} were sent.`,
-    "Review delays are drawn from the seeded generator: 0-4 days to a first action, 2-20 days between an information request and the decision. The clock does not move within a day.",
+    `Reviewer decisions are scripted: ${plural(reviews - infoRequests, "decision")} and ${plural(infoRequests, "information request")} by ${COHORT_REVIEWERS.map((r) => `"${r}"`).join(" and ")} follow a fixed decision table (deny when verification recommends denial; on a referral for investigation, approve the payable amount when the script clears it, after an information request in ${percent(REQUEST_INFO_RATE)} of scripts, and otherwise request information and wait for it; approve otherwise).`,
+    "Review delays are drawn from the seeded generator: 0-4 days to a first action, 2-20 days between an information request and the follow-up (the approval of a cleared referral, or no action while the claim waits). The clock does not move within a day.",
     `${plural(betterment, "water or fire approval")} above ${money(BETTERMENT_FLOOR_CENTS)} ${betterment === 1 ? "was" : "were"} reduced by 15% with reason code ${REASON_CODES.betterment} (${percent(BETTERMENT_RATE)} of scripts do this); these corrections are what creates the Calibration Log amendment.`,
     `${plural(held.length, "review")} of ${planned.lateReviews} planned ${held.length === 1 ? "was" : "were"} held until after the decision due date (SLA-breach deviations)${idList(held)}. So that no "more time needed" notice extended those clocks, the daily SLA sweep was skipped on days ${outages} (${plural(sweepsSkipped, "scripted outage day")}).`,
     `${plural(reversed.length, "straight-through payout")} of ${planned.payoutReversals} planned ${reversed.length === 1 ? "was" : "were"} returned the day after payment and re-issued (rework paths)${idList(reversed)}.`,
     `${plural(leftOpen.length, "claim")} of ${planned.leftOpen} planned ${leftOpen.length === 1 ? "was" : "were"} left waiting at the human gate (work in progress)${idList(leftOpen)}.`,
+    `${plural(waiting.length, "referral")} the script did not clear ${waiting.length === 1 ? "is" : "are"} waiting for the information requested under the Duties After Loss condition (status info_requested; the daily SLA sweep sends the §7B status letters as they fall due)${idList(waiting.map((c) => c.id))}. No claim was denied for unmet duties${
+      withinWindow
+        ? `: the oldest request was ${plural(oldestRequest, "day")} old on the last simulated day, inside the ${PROOF_OF_LOSS_WINDOW_DAYS} days the insured has to send a signed, sworn proof of loss`
+        : " (the scripted reviewers never deny on that ground)"
+    }.`,
   ];
   if (plan.amendment) {
     plantedEffects.push(
@@ -432,7 +459,7 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
   if (plan.sample !== undefined) notes.push(`Sampled cohort: the first ${plan.buildersPerWave} builders of the canonical list per wave.`);
   if (plan.unresolvedCollisions > 0) notes.push(`${plural(plan.unresolvedCollisions, "builder")} could not be scheduled without sharing a policy and declared loss day with another claim.`);
   if (plan.reservedDayOverlaps > 0) {
-    notes.push(`${plural(plan.reservedDayOverlaps, "builder")} ${plan.reservedDayOverlaps === 1 ? "was" : "were"} scheduled where a guessed loss day (a FNOL with no declared date) may coincide with another claim on the same policy.`);
+    notes.push(`${plural(plan.reservedDayOverlaps, "builder")} ${plan.reservedDayOverlaps === 1 ? "was" : "were"} scheduled where a guessed loss day (an FNOL with no declared date) may coincide with another claim on the same policy.`);
   }
   const unplannedBreaches = claims.filter((c) => !held.includes(c.id) && c.compliance.clocks.some((k) => k.status === "breached")).map((c) => c.id);
   if (unplannedBreaches.length > 0) notes.push(`${plural(unplannedBreaches.length, "other claim")} ended with a breached clock that was not planted${idList(unplannedBreaches)}.`);
@@ -499,6 +526,7 @@ async function playPlan(deps: InsightDeps, options: ResolvedCohortOptions): Prom
       payoutReversals: reversed.length,
       lateReviews: held.length,
       leftOpen: leftOpen.length,
+      awaitingInformation: waiting.length,
       crossClaimSignals: crossSignals.length,
       charterVersions,
       amendmentId: amendment?.id,

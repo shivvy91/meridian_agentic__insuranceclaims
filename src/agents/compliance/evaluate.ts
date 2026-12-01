@@ -10,7 +10,9 @@
  *        acknowledgment that happened; a letter filed as a notation because no email is on file is not one
  *        (WRITTEN_DELIVERY_PENDING until staff mail it or call the claimant)
  *   §6D  claim forms, instructions and reasonable assistance provided
- *   §7A  acceptance/denial within 21 days after proofs of loss; denial in writing citing the specific provision
+ *   §7A  acceptance/denial within 21 days after proofs of loss; denial in writing citing the specific provision —
+ *        and a denial under the Duties After Loss condition only once that duty can have lapsed (a written request,
+ *        then the 60 days the condition allows for a sworn proof of loss; DENIAL_BEFORE_DUTY_LAPSED otherwise)
  *   §7B  if more time is needed: written reasons within the 21 days (extends the decision deadline), then a
  *        letter 45 days from notification and every 45 days thereafter while unresolved
  *   §4   claim file reconstructable — every completed step and letter has dated audit evidence
@@ -28,6 +30,12 @@ const DAY_MS = 86_400_000;
 const NOTATION_PROVIDER = "claim-file-notation";
 const DECISION_KINDS = new Set(["decision_acceptance", "decision_denial"]);
 const POLICY_IN_FORCE_CONTROL = "CTRL-POL-INFORCE";
+
+/** Days the Duties After Loss condition (HO-3/HO-4) gives the insured to send a sworn proof of loss after our request. */
+export const DUTIES_PROOF_OF_LOSS_DAYS = 60;
+const DUTIES_REASON_CODE = "DUTIES_AFTER_LOSS";
+/** "Duties After Loss" (HO-3/HO-4) and "Duties After an Accident or Loss" (Personal Auto Policy Part E). */
+const DUTIES_PROVISION = /\bduties after (?:an accident or )?loss\b/i;
 
 /** A letter filed as a claim-file notation (no email on file) has not reached the claimant. */
 export const WRITTEN_DELIVERY_PENDING = "WRITTEN_DELIVERY_PENDING";
@@ -59,6 +67,7 @@ export const FINDING_CONTROLS = {
   DENIAL_CITES_PROVISION: "CTRL-DENIAL-PROVISION",
   DENIAL_WITHOUT_PROVISION: "CTRL-DENIAL-PROVISION",
   DENIAL_LETTER_MISSING_PROVISION: "CTRL-DENIAL-PROVISION",
+  DENIAL_BEFORE_DUTY_LAPSED: "CTRL-DENIAL-PROVISION",
   STATUS_LETTERS_ON_SCHEDULE: "CTRL-STATUS-45D",
   STATUS_LETTER_LATE: "CTRL-STATUS-45D",
   STATUS_LETTER_OVERDUE: "CTRL-STATUS-45D",
@@ -311,6 +320,50 @@ function checkDenialProvision(claim: ClaimRecord, add: Finder): void {
   }
 }
 
+/** Whole calendar days (UTC dates) from `from` to `to`. */
+function calendarDays(from: ISODate, to: ISODate): number {
+  return Math.round((time(to.slice(0, 10)) - time(from.slice(0, 10))) / DAY_MS);
+}
+
+/**
+ * A denial that rests on the Duties After Loss condition (review reason code DUTIES_AFTER_LOSS, or a provision that
+ * names the condition) has to come after the insured could comply: a written request for what is needed, then the
+ * period the condition allows (60 days after the request for a signed, sworn proof of loss on the HO-3/HO-4 forms).
+ * Denying with no request, or inside that period, denies for a duty that has not lapsed — an unfair-claims-practice
+ * pattern. A warning rather than a violation: the file cannot show whether some other duty did lapse (a refused
+ * examination, say), so a reviewer confirms.
+ */
+function checkDutiesDenial(claim: ClaimRecord, add: Finder): void {
+  const decision = claim.decision;
+  if (decision?.outcome !== "denied") return;
+  const reasonCode = claim.review?.final?.reasonCode?.trim().toUpperCase();
+  if (reasonCode !== DUTIES_REASON_CODE && !DUTIES_PROVISION.test(decision.provision ?? "")) return;
+  const requests = claim.communications
+    .filter((c) => c.kind === "info_request" && time(c.sentAt) <= time(decision.decidedAt))
+    .sort((a, b) => a.sentAt.localeCompare(b.sentAt));
+  const first = requests.find((c) => !isNotation(c));
+  const denied = `Denial of ${day(decision.decidedAt)} rests on the Duties After Loss condition`;
+  const period = `the condition gives the insured ${DUTIES_PROOF_OF_LOSS_DAYS} days after a written request to send a signed, sworn proof of loss`;
+  if (!first) {
+    const notation = requests.find(isNotation);
+    const pending = notation ? ` (notation ${notation.id} is awaiting written delivery)` : "";
+    add(
+      "DENIAL_BEFORE_DUTY_LAPSED",
+      "warning",
+      `${denied}, but no written request for information reached the claimant before it${pending}; ${period}. Request what is needed in writing and let that period run before denying on this ground.`,
+    );
+    return;
+  }
+  const days = calendarDays(first.sentAt, decision.decidedAt);
+  if (days > DUTIES_PROOF_OF_LOSS_DAYS) return;
+  const lapses = new Date(time(first.sentAt.slice(0, 10)) + (DUTIES_PROOF_OF_LOSS_DAYS + 1) * DAY_MS).toISOString();
+  add(
+    "DENIAL_BEFORE_DUTY_LAPSED",
+    "warning",
+    `${denied}, ${days} day(s) after the first written request (${first.id}, ${day(first.sentAt)}); ${period}, so that duty had not lapsed. Confirm another duty had lapsed, or wait until ${day(lapses)} before denying on this ground.`,
+  );
+}
+
 function checkStatusLetters(claim: ClaimRecord, asOf: Date, add: Finder): void {
   const clocks = claim.compliance.clocks.filter((c) => c.key === "status_45d").sort((a, b) => (a.cycle ?? 1) - (b.cycle ?? 1));
   if (clocks.length === 0) return;
@@ -558,6 +611,7 @@ export function evaluateCompliance(claim: ClaimRecord, asOf: Date, opts: Evaluat
   checkAcknowledgment(claim, asOf, add);
   checkDecision(claim, asOf, add);
   checkDenialProvision(claim, add);
+  checkDutiesDenial(claim, add);
   checkStatusLetters(claim, asOf, add);
   checkWrittenDelivery(claim, asOf, add);
   checkFileEvidence(claim, add, opts.events);
