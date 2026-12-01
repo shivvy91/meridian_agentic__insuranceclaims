@@ -53,6 +53,11 @@ describe("read-only notice", () => {
     // Preview deployments and local runs are not the public showcase.
     expect(showcaseNoticeVisible({ env: { VERCEL_ENV: "preview" }, adminToken: TOKEN, sessionCookie: undefined, nowMs: now })).toBe(false);
     expect(showcaseNoticeVisible({ env: {}, adminToken: undefined, sessionCookie: undefined, nowMs: now })).toBe(false);
+    // A local run with a live integration and no token is refused (503 reason "live_integrations"), but it is not the
+    // public demo: no notice, and the refusal names the token to set instead.
+    expect(showcaseNoticeVisible({ env: { MERIDIAN_LIVE_INTEGRATIONS: "email" }, adminToken: undefined, sessionCookie: undefined, nowMs: now })).toBe(false);
+    // On a production deployment the 503's reason is "production" even with live integrations, and the notice shows.
+    expect(showcaseNoticeVisible({ env: { ...prod, MERIDIAN_LIVE_INTEGRATIONS: "email" }, adminToken: undefined, sessionCookie: undefined, nowMs: now })).toBe(true);
   });
 
   it("links the README quick start of the repository Vercel built, and says how the owner signs in", () => {

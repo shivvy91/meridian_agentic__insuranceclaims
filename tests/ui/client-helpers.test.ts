@@ -52,14 +52,38 @@ describe("callApi", () => {
   });
 
   it("explains the admin guard's refusals in plain words, and leaves other 401s and the JSON alone", async () => {
-    // No admin token configured (the public showcase): every action is switched off, so say so, not the env variable.
-    const notConfigured = { error: "MERIDIAN_ADMIN_TOKEN must be configured on a production deployment or when live integrations are enabled.", code: "admin_token_not_configured" };
+    // No admin token configured on a production deployment (the public showcase): every action is switched off, so say
+    // so, not the env variable the visitor cannot set.
+    const error = "MERIDIAN_ADMIN_TOKEN must be configured on a production deployment or when live integrations are enabled.";
+    const notConfigured = { error, code: "admin_token_not_configured", reason: "production" };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(notConfigured), { status: 503 })));
     const off = await callApi("/api/demo/seed");
     expect(off).toMatchObject({ ok: false, status: 503, data: notConfigured });
     expect(off.message).toMatch(/^Switched off: this deployment is read-only/);
     expect(off.message).toContain("run Meridian locally");
     expect(off.message).not.toContain("MERIDIAN_ADMIN_TOKEN");
+
+    // Live integrations on a server outside production (typically a local run): it is not read-only and the person at
+    // the button already runs Meridian, so name the token to set and where to sign in.
+    const liveLocal = { error, code: "admin_token_not_configured", reason: "live_integrations" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(liveLocal), { status: 503 })));
+    const refused = await callApi("/api/demo/seed");
+    expect(refused).toMatchObject({ ok: false, status: 503, data: liveLocal });
+    expect(refused.message).toBe(
+      "Live integrations are enabled and no MERIDIAN_ADMIN_TOKEN is configured on this server, so actions that change data are refused; set one and sign in on Integrations & Ops.",
+    );
+    expect(refused.message).not.toMatch(/read-only|run Meridian locally/);
+
+    // No (or an unrecognized) reason: wording that is true on a production deployment and on a live-integration run alike.
+    for (const unexplained of [{ error, code: "admin_token_not_configured" }, { error, code: "admin_token_not_configured", reason: "something_else" }]) {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(unexplained), { status: 503 })));
+      const neutral = await callApi("/api/demo/seed");
+      expect(neutral).toMatchObject({ ok: false, status: 503, data: unexplained });
+      expect(neutral.message).toBe(
+        "Switched off: this server needs an admin token (it is a production deployment or has live integrations enabled) and none is configured, so actions that change data are refused.",
+      );
+      expect(neutral.message).not.toMatch(/read-only|run Meridian locally/);
+    }
 
     // requireAdmin's 401 carries WWW-Authenticate: the visitor needs an admin session, not a curl header.
     const guard401 = { error: "This action needs an admin session: in a browser, sign in on Integrations & Ops; API clients send Authorization: Bearer <MERIDIAN_ADMIN_TOKEN>.", code: "unauthorized" };

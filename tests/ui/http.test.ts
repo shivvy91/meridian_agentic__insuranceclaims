@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { adminTokenMandatory, handleError, intParam, issueAdminSession, json, readBodyText, readCookie, readJson, requireAdmin, safeEqual, verifyAdminSession } from "@/app/api/_lib/http";
+import { adminTokenMandatory, adminTokenRequiredReason, handleError, intParam, issueAdminSession, json, readBodyText, readCookie, readJson, requireAdmin, safeEqual, verifyAdminSession } from "@/app/api/_lib/http";
 import { loadConfig } from "@/core/config";
 import { ConflictError, NotFoundError, ValidationError } from "@/core/errors";
 
@@ -152,6 +152,31 @@ describe("requireAdmin", () => {
     const live = { ...config, email: { ...config.email, live: true } };
     expect(adminTokenMandatory(live, {})).toBe(true);
     expect(requireAdmin(post("{}"), undefined, { config: live, env: {} })?.status).toBe(503);
+  });
+
+  it("says in the 503 why a token is required: a production deployment, or live integrations outside production", async () => {
+    const config = loadConfig();
+    const mocked = { ...config, stripe: { ...config.stripe, live: false }, salesforce: { ...config.salesforce, live: false }, email: { ...config.email, live: false }, vercel: { ...config.vercel, live: false } };
+    const live = { ...mocked, stripe: { ...mocked.stripe, live: true } };
+    const error = "MERIDIAN_ADMIN_TOKEN must be configured on a production deployment or when live integrations are enabled.";
+
+    expect(adminTokenRequiredReason(mocked, {})).toBeUndefined();
+    expect(adminTokenRequiredReason(mocked, { VERCEL_ENV: "production" })).toBe("production");
+    expect(adminTokenRequiredReason(mocked, { MERIDIAN_DEPLOYMENT: "production" })).toBe("production");
+    expect(adminTokenRequiredReason(live, {})).toBe("live_integrations");
+    expect(adminTokenRequiredReason(live, { VERCEL_ENV: "preview" })).toBe("live_integrations");
+    // Production wins when both apply: the visitor of a production deployment cannot configure the server.
+    expect(adminTokenRequiredReason(live, { VERCEL_ENV: "production" })).toBe("production");
+
+    const showcase = requireAdmin(post("{}"), undefined, { config: mocked, env: { VERCEL_ENV: "production" } }) as Response;
+    expect(showcase.status).toBe(503);
+    expect(await body(showcase)).toEqual({ error, code: "admin_token_not_configured", reason: "production" });
+
+    const local = requireAdmin(post("{}"), undefined, { config: live, env: {} }) as Response;
+    expect(local.status).toBe(503);
+    expect(local.headers.get("cache-control")).toBe("no-store");
+    expect(local.headers.has("www-authenticate")).toBe(false);
+    expect(await body(local)).toEqual({ error, code: "admin_token_not_configured", reason: "live_integrations" });
   });
 });
 

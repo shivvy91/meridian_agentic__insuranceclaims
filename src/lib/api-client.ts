@@ -2,6 +2,7 @@
  * Browser-side helper for calling Meridian's JSON API from client components.
  * Same-origin fetch, so the `meridian_admin` cookie (when set) rides along automatically.
  */
+import type { AdminTokenRequiredReason } from "@/app/api/_lib/http";
 
 export interface ApiResult<T = unknown> {
   ok: boolean;
@@ -46,14 +47,31 @@ export function extractMessage(data: unknown, fallback: string): string {
 }
 
 /**
+ * The admin guard's 503 `admin_token_not_configured`, by its `reason`. On a production deployment (the public showcase)
+ * the visitor cannot configure the server, so it is read-only and running Meridian locally is the way to try an action.
+ * With live integrations on a server that is not a production deployment (typically a local run, where whoever is at
+ * the button runs the server), it is not read-only: setting the token is the fix. With no recognized reason, the
+ * wording is true in either case.
+ */
+const ADMIN_TOKEN_NOT_CONFIGURED: Record<AdminTokenRequiredReason | "unknown", string> = {
+  production:
+    "Switched off: this deployment is read-only (no admin token is configured), so actions that change data are refused. To try this one, run Meridian locally (README quick start).",
+  live_integrations:
+    "Live integrations are enabled and no MERIDIAN_ADMIN_TOKEN is configured on this server, so actions that change data are refused; set one and sign in on Integrations & Ops.",
+  unknown:
+    "Switched off: this server needs an admin token (it is a production deployment or has live integrations enabled) and none is configured, so actions that change data are refused.",
+};
+
+/**
  * The admin guard's refusals (requireAdmin), in words for the person at the button; the API's JSON stays as it is for
- * API clients. Its 503 says no admin token is configured (a production deployment, or a live integration), so every
- * action is switched off. Its 401 is recognized by the WWW-Authenticate header only the guard sends, so the sign-in
- * form's own 401 ("That admin token is not valid.") keeps its message.
+ * API clients. Its 503 says no admin token is configured, worded by why one is needed (above). Its 401 is recognized
+ * by the WWW-Authenticate header only the guard sends, so the sign-in form's own 401 ("That admin token is not valid.")
+ * keeps its message.
  */
 function adminRefusalMessage(res: Response, data: unknown): string | undefined {
   if (res.status === 503 && isRecord(data) && data.code === "admin_token_not_configured") {
-    return "Switched off: this deployment is read-only (no admin token is configured), so actions that change data are refused. To try this one, run Meridian locally (README quick start).";
+    const reason = data.reason === "production" || data.reason === "live_integrations" ? data.reason : "unknown";
+    return ADMIN_TOKEN_NOT_CONFIGURED[reason];
   }
   if (res.status === 401 && res.headers.has("www-authenticate")) return "Actions that change data need an admin session (owner: sign in on Integrations & Ops).";
   return undefined;

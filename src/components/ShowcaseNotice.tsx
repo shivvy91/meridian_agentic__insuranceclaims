@@ -4,7 +4,10 @@
  * day the simulated clock calls "today" (so a claim received on day 0 reads "50 days ago"), that actions need an
  * admin session (or are switched off when no token is configured), and that running it locally is how to try
  * everything. Admin-session visitors do not see it. Buttons stay visible: a refused action explains itself (401
- * without a session, 503 when no token is configured; src/lib/api-client.ts words both for the visitor).
+ * without a session, 503 when no token is configured; src/lib/api-client.ts words both for the visitor). On a
+ * production deployment that 503 always carries reason "production", whose wording matches this notice. A server
+ * outside production (a local run, or a preview deployment) refused for live integrations (reason "live_integrations")
+ * is not the public demo, so it shows no notice.
  */
 import Link from "next/link";
 import { cookies } from "next/headers";

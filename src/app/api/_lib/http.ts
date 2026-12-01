@@ -22,6 +22,8 @@ export interface ErrorBody {
   code: string;
   issues?: ValidationIssue[];
   errorId?: string;
+  /** requireAdmin's 503 `admin_token_not_configured` only: why this server needs a token (adminTokenRequiredReason). */
+  reason?: AdminTokenRequiredReason;
 }
 
 export function json(data: unknown, init?: number | ResponseInit): Response {
@@ -90,9 +92,25 @@ export function isProductionDeployment(env: Readonly<Record<string, string | und
   return env.VERCEL_ENV === "production" || env.MERIDIAN_DEPLOYMENT === "production";
 }
 
+/** Why the open (no-token) POC mode is refused: a production deployment, or (outside production) a live integration. */
+export type AdminTokenRequiredReason = "production" | "live_integrations";
+
+/**
+ * Why this server must have an admin token, or undefined in local POC mode (not production, every integration mocked).
+ * A production deployment says "production" even when integrations are live as well.
+ */
+export function adminTokenRequiredReason(
+  config: AppConfig,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): AdminTokenRequiredReason | undefined {
+  if (isProductionDeployment(env)) return "production";
+  if (config.stripe.live || config.salesforce.live || config.email.live || config.vercel.live) return "live_integrations";
+  return undefined;
+}
+
 /** The open (no-token) POC mode is only allowed locally with every integration mocked. */
 export function adminTokenMandatory(config: AppConfig, env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  return isProductionDeployment(env) || config.stripe.live || config.salesforce.live || config.email.live || config.vercel.live;
+  return adminTokenRequiredReason(config, env) !== undefined;
 }
 
 /* Signed admin session cookie: "v1.<expiresAtSeconds>.<base64url HMAC-SHA256(token, label + exp)>".
@@ -155,16 +173,19 @@ export interface RequireAdminOptions {
  * 503 token required but not configured) or null to proceed.
  *  - Credentials: `Authorization: Bearer <MERIDIAN_ADMIN_TOKEN>` (API clients) or a valid signed `meridian_admin`
  *    session cookie issued by POST /api/admin/session (browser console).
- *  - No token configured: allowed only in local POC mode (see adminTokenMandatory); otherwise fail closed.
+ *  - No token configured: allowed only in local POC mode (see adminTokenMandatory); otherwise fail closed. The 503
+ *    also carries `reason` ("production" | "live_integrations") so the dashboard can word it for the person at the button.
  */
 export function requireAdmin(req: Request, adminToken: string | undefined = loadConfig().security.adminToken, opts: RequireAdminOptions = {}): Response | null {
   const crossSite = crossSiteRejection(req);
   if (crossSite) return crossSite;
   if (!adminToken) {
-    if (!adminTokenMandatory(opts.config ?? loadConfig(), opts.env ?? process.env)) return null;
+    const reason = adminTokenRequiredReason(opts.config ?? loadConfig(), opts.env ?? process.env);
+    if (!reason) return null;
     return errorResponse(503, {
       error: "MERIDIAN_ADMIN_TOKEN must be configured on a production deployment or when live integrations are enabled.",
       code: "admin_token_not_configured",
+      reason,
     });
   }
   // Evaluate both credentials (no short-circuit) so timing does not reveal which one was checked.
