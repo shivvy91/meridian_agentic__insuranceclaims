@@ -11,7 +11,16 @@
  * Day counts come from the claim's regulatory profile, per clock (calendar days in the model; some states count
  * business days for some or all windows).
  * Only the opening paragraph may be personalized (by the LLM, in llm mode) — see ./prompt.
+ *
+ * Every letter reads the proof of loss the same way (proofOfLossBasis): a signed form, or the documents the
+ * verification agent's own rule (proofOfLossComplete) accepts as proofs of loss, so an acknowledgment sent before
+ * verification already says what verification will find and where the §7A clock will start. A third-party claimant is
+ * never asked for a proof of loss or held to the insured's policy conditions; a homeowners or renters insured asked for a
+ * sworn proof of loss is told the Duties After Loss condition's 60 days and the date they end.
  */
+import { DUTIES_PROOF_OF_LOSS_DAYS } from "@/agents/compliance/evaluate";
+import { hasAttachment } from "@/agents/intake/extract";
+import { proofOfLossComplete } from "@/agents/verification/rules";
 import type { InsurerProfile } from "@/core/config";
 import { MDL_902, clockCounting, makeClock, profileForState, regulatoryDueAt, statusLetterEffect, type RegulatoryProfile } from "@/core/regulatory";
 import type { ClaimRecord, CommunicationKind, ISODate, PaymentRecord, Policy } from "@/core/types";
@@ -102,12 +111,30 @@ function lossDateOf(claim: ClaimRecord): ISODate | undefined {
   return claim.intake?.lossDate ?? claim.submission.lossDate;
 }
 
+/**
+ * How the claim file shows a proof of loss, if it does:
+ *  - signed_form: a signed proof-of-loss form came with the notice of loss;
+ *  - documents: the repair estimate (or invoice) and photos that the verification agent's rule, proofOfLossComplete,
+ *    accepts as proofs of loss for physical damage. Applying the same rule here means an acknowledgment, which goes out
+ *    before verification, says what verification will find: it then starts the §7A clock at the notice of loss;
+ *  - on_record: verification or the §7A clock records proofs of loss without either of the above.
+ */
+type ProofOfLossBasis = "signed_form" | "documents" | "on_record";
+
+function proofOfLossBasis(claim: ClaimRecord): ProofOfLossBasis | undefined {
+  if (hasAttachment(claim.submission, "proof_of_loss")) return "signed_form";
+  if (claim.intake && proofOfLossComplete(claim.submission, claim.intake)) return "documents";
+  if (claim.verification?.proofOfLossComplete === true || claim.compliance.proofOfLossReceivedAt !== undefined) return "on_record";
+  return undefined;
+}
+
 function proofOfLossOnFile(claim: ClaimRecord): boolean {
-  return (
-    claim.verification?.proofOfLossComplete === true ||
-    claim.compliance.proofOfLossReceivedAt !== undefined ||
-    (claim.submission.attachments ?? []).some((a) => a.kind === "proof_of_loss")
-  );
+  return proofOfLossBasis(claim) !== undefined;
+}
+
+/** "repair estimate and photos" / "invoice and photos": the documents proofOfLossComplete accepts. */
+function damageDocumentsLabel(claim: ClaimRecord): string {
+  return `${hasAttachment(claim.submission, "estimate") ? "repair estimate" : "invoice"} and photos`;
 }
 
 /** When the proof of loss on file was received: the §7A clock's record, else the notice of loss it came with. */
@@ -118,6 +145,61 @@ function proofOfLossReceivedOn(claim: ClaimRecord): ISODate {
 /** The claimant is not the named insured: the policy's proof-of-loss condition is the insured's duty, not theirs. */
 function isThirdParty(claim: ClaimRecord): boolean {
   return claim.intake?.claimant.role === "third_party";
+}
+
+const PROOF_OF_LOSS_RE = /\bproof of loss\b/i;
+const NOTATION_PROVIDER = "claim-file-notation";
+const DAY_MS = 86_400_000;
+
+/** The homeowners (HO-3) and renters (HO-4) forms: their Duties After Loss condition fixes the sworn proof of loss's period. */
+function isPropertyForm(c: LetterContext): boolean {
+  const lob = c.claim.intake?.lineOfBusiness ?? c.policy?.lineOfBusiness;
+  return lob === "homeowners" || lob === "renters";
+}
+
+/**
+ * The earliest acknowledgment or information request on file, sent on or before `by` and delivered (a claim-file notation
+ * has not reached the claimant), that asked for a proof of loss. Read as the compliance check reads a written request: an
+ * acknowledgment asks for intake's missing information; an information request for the items of the latest request_info
+ * at or before it, else the same intake list.
+ */
+function firstProofOfLossRequest(claim: ClaimRecord, by: ISODate): ISODate | undefined {
+  const t = (iso: ISODate) => new Date(iso).getTime();
+  const gaps = (claim.intake?.missingInformation ?? []).filter((i) => i.trim());
+  const asks = (claim.review?.history ?? []).filter((h) => h.decision === "request_info").sort((a, b) => a.decidedAt.localeCompare(b.decidedAt));
+  return claim.communications
+    .filter((m) => (m.kind === "acknowledgment" || m.kind === "info_request") && m.provider !== NOTATION_PROVIDER && t(m.sentAt) <= t(by))
+    .sort((a, b) => a.sentAt.localeCompare(b.sentAt))
+    .find((m) => {
+      const listed = m.kind === "info_request" ? (asks.filter((h) => t(h.decidedAt) <= t(m.sentAt)).at(-1)?.infoRequested ?? []).filter((i) => i.trim()) : [];
+      return (listed.length > 0 ? listed : gaps).some((i) => PROOF_OF_LOSS_RE.test(i));
+    })?.sentAt;
+}
+
+/**
+ * The HO-3/HO-4 Duties After Loss condition gives the insured DUTIES_PROOF_OF_LOSS_DAYS after our request to send a
+ * signed, sworn proof of loss. Said when this letter asks for one (`asked`) or an earlier delivered letter did, to a
+ * homeowners or renters insured with no signed form on file (one on file performed that duty). The days run from the
+ * first request, as the compliance check counts them, so every letter gives the same date. The Personal Auto Policy's
+ * condition fixes no period, and a third-party claimant owes no duty under the insured's policy: nothing is said to them.
+ */
+function proofOfLossDeadline(c: LetterContext, asked: boolean): string | undefined {
+  const { claim } = c;
+  if (isThirdParty(claim) || !isPropertyForm(c) || hasAttachment(claim.submission, "proof_of_loss")) return undefined;
+  const first = firstProofOfLossRequest(claim, c.date);
+  if (!asked && !first) return undefined;
+  const days = DUTIES_PROOF_OF_LOSS_DAYS;
+  const condition = `Your policy's Duties After Loss condition gives you ${days} days after our request to send us your signed, sworn proof of loss`;
+  const endsOn = (from: ISODate) => new Date(new Date(from).getTime() + days * DAY_MS).toISOString();
+  if (first && formatLetterDate(first) !== formatLetterDate(c.date)) {
+    const by = endsOn(first);
+    return formatLetterDate(by) !== formatLetterDate(c.date) && new Date(by).getTime() < new Date(c.date).getTime()
+      ? `${condition}. We first asked for it on ${formatLetterDate(first)}; please send it as soon as you can.`
+      : `${condition}. We first asked for it on ${formatLetterDate(first)}, so please send it by ${formatLetterDate(by)}.`;
+  }
+  // A claim-file notation is mailed later: its days run from then, so it states no date it cannot know.
+  if (!first && c.delivery !== "email") return `${condition}, counted from the date we mail you this letter.`;
+  return `${condition}: please send it by ${formatLetterDate(endsOn(first ?? c.date))}.`;
 }
 
 function capitalize(s: string): string {
@@ -170,10 +252,15 @@ export interface RequestContext {
   lossType?: string;
   /** A proof of loss is already on file, so one listed again is a request for a new or corrected one. */
   proofOfLossOnFile?: boolean;
+  /** The proof of loss on file is the repair estimate (or invoice) and photos, not a signed form: one listed is the first. */
+  proofOfLossFromDocuments?: boolean;
+  /** The claimant is a third party: the policy is our insured's, and no decision window runs from a proof of loss of theirs. */
+  thirdParty?: boolean;
 }
 
 function requestContext(claim: ClaimRecord): RequestContext {
-  return { lossType: claim.intake?.lossType, proofOfLossOnFile: proofOfLossOnFile(claim) };
+  const basis = proofOfLossBasis(claim);
+  return { lossType: claim.intake?.lossType, proofOfLossOnFile: basis !== undefined, proofOfLossFromDocuments: basis === "documents", thirdParty: isThirdParty(claim) };
 }
 
 /** Plain-language reason each kind of request matters (claimants respond faster when they know why). */
@@ -181,7 +268,12 @@ export function whyNeeded(item: string, profile: RegulatoryProfile, context: Req
   const t = item.toLowerCase();
   const decisionDays = decisionDaysText(profile);
   if (/proof of loss/.test(t)) {
-    // With one on file the §7A clock already runs from its receipt (or was extended), so no fresh 21 days are promised.
+    // With one on file the §7A clock already runs from its receipt (or was extended), so no fresh 21 days are promised;
+    // nor to a third party, whose statement is not the insured's proof of loss under the policy.
+    if (context.thirdParty) return "A signed statement of your claim is your formal account of what you are claiming.";
+    if (context.proofOfLossFromDocuments) {
+      return "Your signed proof of loss is your formal statement of the claim. We need it, as well as the documents you sent, to finish reviewing your claim.";
+    }
     return context.proofOfLossOnFile
       ? "Your signed proof of loss is your formal statement of the claim. We need a new or corrected one to finish reviewing your claim."
       : `Your signed proof of loss is your formal statement of the claim. Once we have it, we will give you our decision in writing within ${decisionDays}.`;
@@ -190,7 +282,7 @@ export function whyNeeded(item: string, profile: RegulatoryProfile, context: Req
   if (/how the (accident|damage|loss) happened/.test(t)) return "Our insured's liability coverage pays for damage our insured is legally responsible for, so we need to understand how it happened.";
   // Receipts and purchase records prove ownership only of stolen property; on any other loss they support the amount.
   if (/ownership|serial|appraisal/.test(t) || (context.lossType === "theft" && /receipt|purchase/.test(t))) return "This lets us confirm that you owned the items and what they were worth.";
-  if (/\bdate\b|\btime\b|\bwhen\b/.test(t)) return "This lets us confirm your policy was in force when the loss happened.";
+  if (/\bdate\b|\btime\b|\bwhen\b/.test(t)) return `This lets us confirm ${context.thirdParty ? "our insured's" : "your"} policy was in force when the loss happened.`;
   if (/policy/.test(t)) return "This lets us confirm which policy covers the loss.";
   if (/estimate|invoice|amount|cost|receipt|purchase/.test(t)) return "This lets us confirm the cost to repair or replace what was damaged.";
   if (/photo|picture/.test(t)) return "Photos show us the extent of the damage.";
@@ -212,25 +304,41 @@ function outstandingRequest(claim: ClaimRecord): string[] {
 }
 
 /**
- * The forms a claimant may need. `proofOfLossRequested`: this letter asks for a sworn proof of loss, so the form is
- * listed as wanted even when one is already on file. A request for a new or corrected one says when the first arrived
- * and promises no fresh decision window: the §7A clock already runs from that receipt, or was extended.
+ * The proof-of-loss entry of the forms list. `requested`: this letter asks for a sworn proof of loss, so the form is
+ * listed as wanted even when one is already on file. With one on file no fresh decision window is promised: the §7A
+ * clock already runs from its receipt, or was extended. A repair estimate and photos accepted as the proof of loss need
+ * no form unless we ask. `deadline`: the Duties After Loss sentence, when one applies (proofOfLossDeadline).
  */
-function formsBlock(c: LetterContext, proofOfLossRequested = false): Block[] {
+function proofOfLossFormItem(c: LetterContext, requested: boolean, deadline: string | undefined): ListItem {
+  const { claim } = c;
+  const text = "Proof of Loss (sworn statement of your claim)";
+  const withDeadline = (detail: string) => (deadline ? `${detail} ${deadline}` : detail);
+  const basis = proofOfLossBasis(claim);
+  if (basis === "documents") {
+    const documents = damageDocumentsLabel(claim);
+    return requested
+      ? { text, detail: withDeadline(`We accepted the ${documents} you sent with your claim on ${formatLetterDate(claim.submission.receivedAt)} as your proof of loss; we have now asked for a signed, sworn proof of loss as well: complete, sign and return it.`) }
+      : { text, detail: `The ${documents} you sent with your claim serve as your proof of loss, so you do not need to complete this form unless we ask you for it.` };
+  }
+  if (basis && !requested) {
+    return { text, detail: basis === "signed_form" ? "We have your signed proof of loss on file. Thank you — no action needed." : "We have your proof of loss on file. Thank you — no action needed." };
+  }
+  if (basis) return { text, detail: withDeadline(`We received your proof of loss on ${formatLetterDate(proofOfLossReceivedOn(claim))}; we have asked for a new or corrected one: complete, sign and return it.`) };
+  // A third party asked for a signed statement is promised no §7A window: none runs from a document of theirs.
+  if (isThirdParty(claim)) return { text, detail: "Complete, sign and return it." };
+  return { text, detail: withDeadline(`Complete, sign and return it. Once we have it, we will give you our decision in writing within ${decisionDaysText(profileOf(claim))}.`) };
+}
+
+/**
+ * The forms an insured may need. `proofOfLossRequested`: this letter asks again for a sworn proof of loss (see
+ * proofOfLossFormItem). `asked`: this letter's list of what we need names a proof of loss, which is the request the
+ * Duties After Loss deadline runs from (proofOfLossDeadline); an acknowledgment asks without asking again.
+ */
+function formsBlock(c: LetterContext, proofOfLossRequested = false, asked = proofOfLossRequested): Block[] {
   const { claim, insurer } = c;
-  const profile = profileOf(claim);
-  const decisionDays = decisionDaysText(profile);
-  const form = "Proof of Loss (sworn statement of your claim)";
-  const onFile = proofOfLossOnFile(claim);
-  const items: ListItem[] = [
-    onFile && !proofOfLossRequested
-      ? { text: form, detail: "We have your signed proof of loss on file. Thank you — no action needed." }
-      : onFile
-        ? { text: form, detail: `We received your proof of loss on ${formatLetterDate(proofOfLossReceivedOn(claim))}; we have asked for a new or corrected one: complete, sign and return it.` }
-        : { text: form, detail: `Complete, sign and return it. Once we have it, we will give you our decision in writing within ${decisionDays}.` },
-  ];
+  const items: ListItem[] = [proofOfLossFormItem(c, proofOfLossRequested, proofOfLossDeadline(c, asked))];
   const lob = claim.intake?.lineOfBusiness;
-  if (claim.intake?.lossType === "theft" || lob === "renters" || lob === "homeowners") {
+  if (!isThirdParty(claim) && (claim.intake?.lossType === "theft" || lob === "renters" || lob === "homeowners")) {
     items.push({ text: "Personal property inventory", detail: "List each damaged or stolen item with its age, what you paid, and where you bought it. Attach receipts or photos if you have them." });
   }
   return [
@@ -241,6 +349,61 @@ function formsBlock(c: LetterContext, proofOfLossRequested = false): Block[] {
       text: `The forms are online — download them at ${formsUrl(insurer)}${c.delivery === "email" ? ", or reply to this email and we will send you a copy right away" : `, or call us at ${insurer.claimsPhone} and we will mail you a copy right away`}.`,
     },
   ];
+}
+
+/**
+ * What a third-party claimant's acknowledgment says in place of the insured's forms: the claim is against our insured, so
+ * it is decided on how the loss happened and the damage documented. No proof of loss or policy duty is put to them.
+ */
+function thirdPartyNeedsBlock(c: LetterContext): Block[] {
+  const { claim } = c;
+  const s = claim.submission;
+  const estimate = hasAttachment(s, "estimate", "invoice");
+  const photos = hasAttachment(s, "photo");
+  const damage =
+    estimate && photos
+      ? `We have your ${damageDocumentsLabel(claim)} on file. Thank you — no action needed.`
+      : estimate
+        ? "We have your repair estimate or invoice; please also send photos of the damage."
+        : photos
+          ? "We have your photos; please also send a repair estimate or invoice."
+          : "Please send them if you have them.";
+  return [
+    {
+      type: "paragraph",
+      text: "You are making a claim against our insured. Our insured's liability coverage pays for damage our insured is legally responsible for, so we decide your claim on how it happened and on the damage you document. You do not need to fill out a claim form unless we ask you for one. We need:",
+    },
+    {
+      type: "list",
+      items: [
+        {
+          text: `How the ${claim.intake?.lossType === "collision" ? "accident" : "damage"} happened and who was involved`,
+          detail: oneLine(s.narrative, 20)
+            ? "We have the account you gave us when you reported the claim. If you have more, such as a police report number or the names of witnesses, please send it."
+            : "Please tell us in writing what happened, where and when, and who was involved.",
+        },
+        { text: "Documentation of your damage: a repair estimate or invoice, and photos of the damage", detail: damage },
+      ],
+    },
+  ];
+}
+
+/**
+ * The acknowledgment's decision-timing sentence, matching the §7A clock the system runs for this claim. Verification opens
+ * that clock at the notice of loss exactly when proofOfLossComplete holds (a signed form, or an estimate and photos for
+ * physical damage), whoever the claimant is; otherwise none runs until a proof of loss arrives or a decision is sent.
+ */
+function acknowledgmentDecisionTiming(claim: ClaimRecord, decisionDays: string): string {
+  const basis = proofOfLossBasis(claim);
+  if (isThirdParty(claim)) {
+    if (basis === "documents") return `Because your ${damageDocumentsLabel(claim)} came with your claim, we will tell you in writing within ${decisionDays} of receiving them whether we accept or deny your claim.`;
+    if (basis === "signed_form") return `Because your signed statement came with your claim, we will tell you in writing within ${decisionDays} of receiving it whether we accept or deny your claim.`;
+    return "We will tell you in writing whether we accept or deny your claim as soon as our investigation is complete.";
+  }
+  if (basis === "signed_form") return `We have your signed proof of loss, so we will tell you in writing within ${decisionDays} of receiving it whether we accept or deny your claim.`;
+  if (basis === "documents") return `Your ${damageDocumentsLabel(claim)} serve as your proof of loss, so we will tell you in writing within ${decisionDays} of receiving them whether we accept or deny your claim.`;
+  if (basis === "on_record") return `We have your proof of loss, so we will tell you in writing within ${decisionDays} of receiving it whether we accept or deny your claim.`;
+  return `Once we receive your properly completed and signed proof of loss, we will tell you in writing within ${decisionDays} whether we accept or deny your claim.`;
 }
 
 /* ───────────────────────────── Openings ───────────────────────────── */
@@ -296,11 +459,15 @@ function acknowledgmentDoc(c: LetterContext): LetterDoc {
     contactFacts(insurer),
     { type: "paragraph", text: `Please include your claim number, ${claim.id}, whenever you contact us.` },
   ];
-  if (claim.submission.channel === "agent") {
+  const thirdParty = isThirdParty(claim);
+  if (claim.submission.channel === "agent" && !thirdParty) {
     handling.push({ type: "paragraph", text: "Your agent reported this claim to us on your behalf. Notice to your agent counts as notice to us, so you do not need to report it again." });
   }
 
-  const missing = requestItems(intake?.missingInformation ?? [], profile, requestContext(claim));
+  // A proof of loss is the insured's duty under the policy: never asked of a third party, whatever intake listed.
+  const gaps = (intake?.missingInformation ?? []).filter((i) => !(thirdParty && PROOF_OF_LOSS_RE.test(i)));
+  const missing = requestItems(gaps, profile, requestContext(claim));
+  const asksProofOfLoss = missing.some((i) => PROOF_OF_LOSS_RE.test(i.text));
   const needs: Block[] = missing.length
     ? [
         { type: "paragraph", text: "To evaluate your claim, we need the following from you:" },
@@ -313,14 +480,13 @@ function acknowledgmentDoc(c: LetterContext): LetterDoc {
         { type: "paragraph", text: `If you have more documents to share: ${sendInstructions(c)}` },
       ];
 
-  const pol = proofOfLossOnFile(claim);
   const next: ListItem[] = [
-    { text: "We review your policy and the information you've given us. If we need anything else, we will ask you promptly." },
     {
-      text: pol
-        ? `We have your signed proof of loss, so we will tell you in writing within ${decisionDays} of receiving it whether we accept or deny your claim.`
-        : `Once we receive your properly completed and signed proof of loss, we will tell you in writing within ${decisionDays} whether we accept or deny your claim.`,
+      text: thirdParty
+        ? "We review the information you've given us and our insured's policy. If we need anything else, we will ask you promptly."
+        : "We review your policy and the information you've given us. If we need anything else, we will ask you promptly.",
     },
+    { text: acknowledgmentDecisionTiming(claim, decisionDays) },
     { text: `If we need more time, we will write to you with the reasons, and we will update you in writing at least every ${statusDays} until we make a decision.` },
     { text: "If your claim is approved, we will explain the amount and send your payment electronically." },
   ];
@@ -336,7 +502,9 @@ function acknowledgmentDoc(c: LetterContext): LetterDoc {
     sections: [
       { heading: "Your claim at a glance", blocks: [{ type: "facts", label: "Claim summary", rows: glance }, { type: "paragraph", text: "If anything here is not right, please let us know — accurate details help us handle your claim faster." }] },
       { heading: "Who is handling your claim", blocks: handling },
-      { heading: "Forms for your claim", blocks: formsBlock(c) },
+      thirdParty
+        ? { heading: "What a claim against our insured needs", blocks: thirdPartyNeedsBlock(c) }
+        : { heading: "Forms for your claim", blocks: formsBlock(c, false, asksProofOfLoss) },
       { heading: "What we need from you", blocks: needs },
       { heading: "What happens next", blocks: [{ type: "list", ordered: true, items: next }] },
       {
@@ -356,10 +524,11 @@ function infoRequestDoc(c: LetterContext): LetterDoc {
   const statusDays = statusDaysText(profile);
   const requested = c.infoRequested && c.infoRequested.some((i) => i.trim()) ? c.infoRequested : (claim.intake?.missingInformation ?? []);
   const items = requestItems(requested, profile, requestContext(claim));
-  const proofOfLossRequested = items.some((i) => /proof of loss/i.test(i.text));
-  // The §7A promise ("within 21 days after we receive your proof of loss") fits only an insured who has not sent one:
-  // with one on file the clock already runs from its receipt (and this letter extends it), and a third-party claimant
-  // owes no proof of loss under the insured's policy unless this letter asks for one.
+  const proofOfLossRequested = items.some((i) => PROOF_OF_LOSS_RE.test(i.text));
+  // The §7A promise ("within 21 days after we receive your proof of loss") fits only an insured who has not sent one
+  // (the same reading as the acknowledgment's, proofOfLossBasis): with one on file the clock already runs from its
+  // receipt (and this letter extends it), and a third-party claimant owes no proof of loss under the insured's policy.
+  // The Forms entry adds the Duties After Loss deadline for a homeowners or renters insured asked for one.
   const awaitsProofOfLoss = !proofOfLossOnFile(claim) && !isThirdParty(claim);
 
   const sections: LetterSection[] = [
@@ -439,9 +608,12 @@ function statusUpdateDoc(c: LetterContext): LetterDoc {
       { type: "paragraph", text: `We will send you another written update no later than ${nextBy}, and at least every ${statusDays} after that until we make a decision.` },
       {
         type: "paragraph",
-        text: proofOfLossOnFile(claim)
-          ? `We will tell you in writing whether we accept or deny your claim as soon as our review is complete.`
-          : `Once we receive your properly completed proof of loss, we will tell you in writing within ${decisionDays} whether we accept or deny your claim.`,
+        // The same reading as the acknowledgment and the information request: no proof of loss is awaited from a third
+        // party, or from an insured whose signed form or estimate and photos are on file.
+        text:
+          isThirdParty(claim) || proofOfLossOnFile(claim)
+            ? `We will tell you in writing whether we accept or deny your claim as soon as our review is complete.`
+            : `Once we receive your properly completed proof of loss, we will tell you in writing within ${decisionDays} whether we accept or deny your claim.`,
       },
     ],
   });
@@ -789,7 +961,8 @@ const BUILDERS: Record<CommunicationKind, (c: LetterContext) => LetterDoc> = {
 };
 
 export function buildLetterDoc(kind: CommunicationKind, c: LetterContext): LetterDoc {
-  return BUILDERS[kind](c);
+  const doc = BUILDERS[kind](c);
+  return isThirdParty(c.claim) ? { ...doc, thirdPartyClaimant: true } : doc;
 }
 
 /** Builds the full letter (subject, plain text, self-contained HTML, regulatory references). */

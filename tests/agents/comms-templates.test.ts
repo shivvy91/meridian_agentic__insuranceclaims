@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { applyClockEffects } from "@/agents/comms";
 import {
   COMMUNICATION_KINDS,
   acceptanceBreakdown,
@@ -12,9 +13,12 @@ import {
   whyNeeded,
   type LetterContext,
 } from "@/agents/comms/templates";
+import { DUTIES_PROOF_OF_LOSS_DAYS, evaluateCompliance } from "@/agents/compliance/evaluate";
+import { assessIntake } from "@/agents/intake";
+import { proofOfLossComplete } from "@/agents/verification/rules";
 import { loadConfig } from "@/core/config";
 import { MDL_902, extendDecisionClock, initComplianceState, markProofOfLoss, profileForState, regulatoryDueAt } from "@/core/regulatory";
-import type { ClaimRecord, CommunicationKind, IntakeResult, PaymentRecord, Policy, VerificationResult } from "@/core/types";
+import type { Attachment, ClaimRecord, CommunicationKind, IntakeResult, PaymentRecord, Policy, VerificationResult } from "@/core/types";
 import { SAMPLE_POLICIES } from "@/data/policies";
 import { getScenario } from "@/data/scenarios";
 
@@ -317,6 +321,244 @@ describe("info_request (§6D, §7B)", () => {
     expect(text).not.toContain("FORMS");
     expect(text).not.toMatch(/proof of loss/i);
     expect(text).toContain("as soon as our review is complete");
+  });
+});
+
+describe("acknowledgment, information request and status letter: one reading of the proof of loss, matching the clocks", () => {
+  const T = NOW.toISOString();
+  const day = (n: number) => new Date(NOW.getTime() + n * 86_400_000).toISOString();
+  const long = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(iso));
+  const DUTIES = /Duties After Loss condition gives you \d+ days/;
+  const PHOTO: Attachment = { name: "damage.jpg", kind: "photo" };
+  const ESTIMATE: Attachment = { name: "repair-estimate.pdf", kind: "estimate" };
+  const SUPPORTING = "Documents that support the amount claimed (estimates, receipts or photos)";
+  const SWORN = "A signed, sworn proof of loss";
+  const STATEMENT = "A written statement of how the accident happened and who was involved";
+
+  /** The claim as intake leaves it: the scenario's FNOL with these attachments, and the real intake checklist's gaps. */
+  function intakeClaim(scenarioId: string, lossType: string, attachments: Attachment[], role: "insured" | "third_party" = "insured"): ClaimRecord {
+    const claim = claimFor(scenarioId, { intake: { lossType } });
+    claim.submission = { ...claim.submission, attachments };
+    const intake = claim.intake as IntakeResult;
+    intake.claimant = { ...intake.claimant, role };
+    intake.missingInformation = assessIntake({
+      submission: claim.submission,
+      resolution: { method: "number", policy: policyFor(intake.policyNumber) },
+      lossDate: intake.lossDate,
+      lossType,
+      estimatedLossCents: intake.estimatedLossCents,
+      hasContact: true,
+    }).missingInformation;
+    return claim;
+  }
+
+  /** Files a delivered letter as sendCommunication does: the copy in the claim file, then its clock effects. */
+  function send(claim: ClaimRecord, kind: CommunicationKind, date: string, extra: Partial<LetterContext> = {}): string {
+    const letter = buildLetter(kind, ctxFor(claim, { date, ...extra }));
+    claim.communications.push({
+      id: `com_${kind}_${claim.communications.length}`,
+      claimId: claim.id,
+      kind,
+      to: "claimant@example.com",
+      from: "claims@meridian-mutual.example",
+      subject: letter.subject,
+      bodyText: letter.text,
+      bodyHtml: letter.html,
+      sentAt: date,
+      provider: "outbox",
+      providerMessageId: `msg_${claim.communications.length}`,
+      mode: "mock",
+      regulatoryRefs: letter.regulatoryRefs,
+      generatedBy: "simulated",
+    });
+    applyClockEffects(claim.compliance, kind, date);
+    return flat(letter.text);
+  }
+
+  /** What the verification agent does with the FNOL's documents: the same rule, and the §7A clock from the notice of loss. */
+  function verify(claim: ClaimRecord): void {
+    const complete = proofOfLossComplete(claim.submission, claim.intake as IntakeResult);
+    claim.verification = { ...(claimFor("clean-auto", { verification: {} }).verification as VerificationResult), recommendation: "investigate", proofOfLossComplete: complete };
+    if (complete) markProofOfLoss(claim.compliance, claim.submission.receivedAt);
+  }
+
+  function requestInfo(claim: ClaimRecord, date: string, items: string[]): string {
+    claim.status = "info_requested";
+    claim.review = { requestedAt: date, reasons: [], history: [...(claim.review?.history ?? []), { reviewer: "adjuster.kim", decision: "request_info", infoRequested: items, decidedAt: date }] };
+    return send(claim, "info_request", date, { infoRequested: items });
+  }
+
+  const statusLetter = (claim: ClaimRecord, date: string) => send(claim, "status_update", date, { reason: "We are still waiting for the information we asked you for." });
+  const decisionClock = (claim: ClaimRecord) => claim.compliance.clocks.find((k) => k.key === "decision_21d");
+
+  it("(1) an auto insured whose repair estimate and photos are the proof of loss: no form asked for, and 21 days from the notice of loss", () => {
+    const claim = intakeClaim("clean-auto", "collision", [PHOTO, ESTIMATE]);
+    expect(claim.intake?.lineOfBusiness).toBe("auto");
+    expect(claim.intake?.missingInformation).toEqual([]);
+
+    const ack = send(claim, "acknowledgment", T);
+    expect(ack).toContain(
+      "Proof of Loss (sworn statement of your claim) The repair estimate and photos you sent with your claim serve as your proof of loss, so you do not need to complete this form unless we ask you for it.",
+    );
+    expect(ack).toContain("We have what we need to begin.");
+    expect(ack).toContain("Your repair estimate and photos serve as your proof of loss, so we will tell you in writing within 21 days of receiving them whether we accept or deny your claim.");
+    expect(ack).not.toContain("Complete, sign and return");
+    expect(ack).not.toContain("Once we receive your properly completed");
+
+    // Verification applies the same rule and starts the §7A clock when the documents arrived, with the notice of loss.
+    verify(claim);
+    expect(claim.verification?.proofOfLossComplete).toBe(true);
+    const clock = decisionClock(claim);
+    expect(clock).toMatchObject({ startedAt: claim.submission.receivedAt, dueAt: regulatoryDueAt(claim.submission.receivedAt, 21, "calendar").toISOString() });
+    expect(ack).toContain(`Notice of claim received: ${long(claim.submission.receivedAt)}`);
+
+    // The request is the §7B more-time notice (it extends that clock), so it promises no fresh window and asks for no form.
+    const info = requestInfo(claim, day(3), [SUPPORTING]);
+    expect(clock?.extendedAt).toBe(day(3));
+    expect(info).not.toMatch(/proof of loss/i);
+    expect(info).not.toContain("FORMS");
+    expect(info).toContain("We will tell you in writing whether we accept or deny your claim as soon as our review is complete.");
+
+    const status = statusLetter(claim, day(42));
+    expect(status).toContain(`WHAT WE STILL NEED FROM YOU 1. ${SUPPORTING}`);
+    expect(status).not.toMatch(/proof of loss/i);
+    expect(status).toContain("We will tell you in writing whether we accept or deny your claim as soon as our review is complete.");
+    // The Personal Auto Policy's duties condition fixes no period: no letter states one.
+    expect([ack, info, status].join(" ")).not.toMatch(DUTIES);
+  });
+
+  it("(2) a homeowners insured with no proof of loss: every letter asks for the form, waits for it before the 21 days run, and gives the same 60-day date the compliance check counts", () => {
+    const claim = intakeClaim("water-damage-home", "water_damage", [PHOTO]);
+    expect(claim.intake?.lineOfBusiness).toBe("homeowners");
+    expect(claim.intake?.missingInformation).toEqual(["A written repair estimate or invoice", "Signed proof of loss form"]);
+    const deadline = long(day(DUTIES_PROOF_OF_LOSS_DAYS));
+    expect(deadline).toBe("January 28, 2027");
+
+    const ack = send(claim, "acknowledgment", T);
+    expect(ack).toContain(
+      `Proof of Loss (sworn statement of your claim) Complete, sign and return it. Once we have it, we will give you our decision in writing within 21 days. Your policy's Duties After Loss condition gives you 60 days after our request to send us your signed, sworn proof of loss: please send it by ${deadline}.`,
+    );
+    expect(ack).toContain("Signed proof of loss form Why we need it:");
+    expect(ack).toContain("Once we receive your properly completed and signed proof of loss, we will tell you in writing within 21 days whether we accept or deny your claim.");
+    expect(ack).not.toContain("We have what we need to begin.");
+
+    // Photos alone are not proofs of loss under the verification rule: no §7A clock runs yet, as the letter says.
+    verify(claim);
+    expect(decisionClock(claim)).toBeUndefined();
+
+    // The request asks again; the 60 days still run from the first request (the acknowledgment), so the date is the same.
+    const info = requestInfo(claim, day(3), [SWORN, SUPPORTING]);
+    expect(info).toContain(`Complete, sign and return it. Once we have it, we will give you our decision in writing within 21 days. Your policy's Duties After Loss condition gives you 60 days after our request to send us your signed, sworn proof of loss. We first asked for it on ${long(T)}, so please send it by ${deadline}.`);
+    expect(info).toContain("We will tell you in writing whether we accept or deny your claim within 21 days after we receive your properly completed proof of loss.");
+
+    const status = statusLetter(claim, day(42));
+    expect(status).toContain(`WHAT WE STILL NEED FROM YOU 1. ${SWORN}`);
+    expect(status).toContain("Once we receive your properly completed proof of loss, we will tell you in writing within 21 days whether we accept or deny your claim.");
+
+    // A Duties After Loss denial on day 50 is told to wait until the day after the date the letters gave.
+    const denied = structuredClone(claim);
+    const provision = "HO-3 Section I — Conditions: Duties After Loss (submit a signed, sworn proof of loss within 60 days after our request)";
+    denied.decision = { outcome: "denied", payoutCents: 0, provision, decidedAt: day(50), decidedBy: { type: "human", id: "adjuster.kim" } };
+    const final = { reviewer: "adjuster.kim", decision: "deny" as const, denialProvision: provision, reasonCode: "DUTIES_AFTER_LOSS", decidedAt: day(50) };
+    denied.review = { requestedAt: T, reasons: [], history: [...(denied.review?.history ?? []), final], final };
+    const lapsed = evaluateCompliance(denied, new Date(day(50))).find((f) => f.code === "DENIAL_BEFORE_DUTY_LAPSED");
+    expect(lapsed?.detail).toContain(`50 day(s) after the first written request for a signed, sworn proof of loss (${claim.communications[0].id}, ${T.slice(0, 10)})`);
+    expect(lapsed?.detail).toContain(`wait until ${day(DUTIES_PROOF_OF_LOSS_DAYS + 1).slice(0, 10)}`);
+  });
+
+  it("(3) a third-party claimant: what a liability claim needs, no proof of loss or policy duty, and the clocks the system runs for that claim", () => {
+    const claim = intakeClaim("clean-auto", "collision", [PHOTO, ESTIMATE], "third_party");
+    claim.intake = { ...(claim.intake as IntakeResult), claimant: { name: "Kevin Brandt", email: "kevin.brandt@example.com", role: "third_party" } };
+
+    const ack = send(claim, "acknowledgment", T);
+    expect(ack).toContain("WHAT A CLAIM AGAINST OUR INSURED NEEDS");
+    expect(ack).toContain("Our insured's liability coverage pays for damage our insured is legally responsible for");
+    expect(ack).toContain("How the accident happened and who was involved We have the account you gave us when you reported the claim.");
+    expect(ack).toContain("Documentation of your damage: a repair estimate or invoice, and photos of the damage We have your repair estimate and photos on file.");
+    expect(ack).toContain("We review the information you've given us and our insured's policy.");
+    expect(ack).toContain("Because your repair estimate and photos came with your claim, we will tell you in writing within 21 days of receiving them whether we accept or deny your claim.");
+    expect(ack).not.toContain("FORMS FOR YOUR CLAIM");
+    expect(ack).not.toContain("The forms are online");
+
+    // The verification agent opens the §7A clock at the notice of loss whoever the claimant is: the 21 days the letter gives.
+    verify(claim);
+    expect(decisionClock(claim)?.startedAt).toBe(claim.submission.receivedAt);
+
+    const info = requestInfo(claim, day(3), [STATEMENT]);
+    expect(info).toContain(`${STATEMENT} Why we need it: Our insured's liability coverage pays for damage our insured is legally responsible for`);
+    expect(info).toContain("as soon as our review is complete");
+    const status = statusLetter(claim, day(42));
+    expect(status).toContain(`WHAT WE STILL NEED FROM YOU 1. ${STATEMENT}`);
+    expect(status).toContain("We will tell you in writing whether we accept or deny your claim as soon as our review is complete.");
+
+    for (const text of [ack, info, status]) {
+      expect(text).not.toMatch(/proof of loss/i);
+      expect(text).not.toContain("Complete, sign and return");
+      expect(text).not.toMatch(/\byour policy\b/i);
+      expect(text).not.toMatch(DUTIES);
+      expect(text).toContain("This letter is not legal advice.");
+    }
+
+    // With nothing but the account on file no §7A clock runs, so no 21 days are promised; intake's proof-of-loss gap is dropped.
+    const bare = intakeClaim("clean-auto", "collision", [], "third_party");
+    expect(bare.intake?.missingInformation).toContain("Signed proof of loss form");
+    const bareAck = send(bare, "acknowledgment", T);
+    verify(bare);
+    expect(decisionClock(bare)).toBeUndefined();
+    expect(bareAck).toContain("We will tell you in writing whether we accept or deny your claim as soon as our investigation is complete.");
+    expect(bareAck).not.toMatch(/within 21 days|proof of loss/i);
+    expect(bareAck).toContain("A written repair estimate or invoice Why we need it:");
+    expect(bareAck).toContain("Documentation of your damage: a repair estimate or invoice, and photos of the damage Please send them if you have them.");
+    const bareStatus = statusLetter(bare, day(42));
+    expect(bareStatus).not.toMatch(/proof of loss|within 21 days/i);
+    expect(bareStatus).toContain("as soon as our review is complete");
+  });
+
+  it("states the 60 days only to a homeowners or renters insured asked for a sworn proof of loss with no signed form on file", () => {
+    const deadline = (claim: ClaimRecord, items: string[], extra: Partial<LetterContext> = {}) => flat(buildLetter("info_request", ctxFor(claim, { infoRequested: items, ...extra })).text);
+    const sixty = `Your policy's Duties After Loss condition gives you 60 days after our request to send us your signed, sworn proof of loss: please send it by ${long(day(60))}.`;
+
+    // Homeowners and renters insureds asked for one: the condition and the date.
+    expect(deadline(intakeClaim("water-damage-home", "water_damage", [PHOTO]), [SWORN])).toContain(sixty);
+    const renters = claimFor("incomplete-renters");
+    expect(renters.intake?.lineOfBusiness).toBe("renters");
+    expect(deadline(renters, ["Signed proof of loss form (link provided in this letter)"])).toContain(sixty);
+    // Estimate and photos accepted as the proof of loss, and a person asks for a sworn one as well: the duty applies.
+    const documented = deadline(intakeClaim("water-damage-home", "water_damage", [PHOTO, ESTIMATE]), [SWORN]);
+    expect(documented).toContain("We accepted the repair estimate and photos you sent with your claim on November 29, 2026 as your proof of loss; we have now asked for a signed, sworn proof of loss as well: complete, sign and return it.");
+    expect(documented).toContain(sixty);
+    // Filed as a claim-file notation, the letter is mailed later: the period, but no date it cannot know.
+    const mailed = deadline(intakeClaim("water-damage-home", "water_damage", [PHOTO]), [SWORN], { delivery: "claim_file_notation" });
+    expect(mailed).toContain("Your policy's Duties After Loss condition gives you 60 days after our request to send us your signed, sworn proof of loss, counted from the date we mail you this letter.");
+    expect(mailed).not.toContain("please send it by");
+
+    // Not stated: a Personal Auto Policy insured (no fixed period), a third party, a signed form already on file, or no request.
+    const none: [string, string][] = [
+      ["auto insured asked for one", deadline(intakeClaim("clean-auto", "collision", []), [SWORN])],
+      ["third party asked for one", deadline(intakeClaim("water-damage-home", "water_damage", [PHOTO], "third_party"), [SWORN])],
+      ["signed form on file, a corrected one asked for", deadline(intakeClaim("water-damage-home", "water_damage", [PHOTO, { name: "pol.pdf", kind: "proof_of_loss" }]), [SWORN])],
+      ["homeowners insured asked only for photos", deadline(intakeClaim("water-damage-home", "water_damage", [ESTIMATE]), ["Photos of the damage"])],
+      ["acknowledgment that asks for nothing", flat(buildLetter("acknowledgment", ctxFor(intakeClaim("water-damage-home", "water_damage", [PHOTO, ESTIMATE]))).text)],
+    ];
+    for (const [label, text] of none) expect(text, label).not.toMatch(/Duties After Loss condition|60 days/);
+    // The auto insured is still asked, with the §7A promise, just no fixed period.
+    expect(none[0][1]).toContain("Complete, sign and return it. Once we have it, we will give you our decision in writing within 21 days.");
+    // The third party's request lists the form without a decision window tied to it.
+    expect(none[1][1]).toContain("Proof of Loss (sworn statement of your claim) Complete, sign and return it.");
+    expect(none[1][1]).not.toContain("Once we have it");
+  });
+
+  it("an earlier request whose 60 days have run is named, with no date already past", () => {
+    const claim = intakeClaim("water-damage-home", "water_damage", [PHOTO]);
+    send(claim, "acknowledgment", T);
+    const late = flat(buildLetter("info_request", ctxFor(claim, { date: day(70), infoRequested: [SWORN] })).text);
+    expect(late).toContain(`We first asked for it on ${long(T)}; please send it as soon as you can.`);
+    expect(late).not.toContain("please send it by");
+    // An acknowledgment filed as a notation never reached the claimant, so it is not the first request.
+    const notation = intakeClaim("water-damage-home", "water_damage", [PHOTO]);
+    send(notation, "acknowledgment", T);
+    notation.communications[0].provider = "claim-file-notation";
+    expect(flat(buildLetter("info_request", ctxFor(notation, { date: day(5), infoRequested: [SWORN] })).text)).toContain(`please send it by ${long(day(65))}.`);
   });
 });
 

@@ -48,6 +48,8 @@ export interface LetterDoc {
   /** Final sentence before the sign-off. */
   closingNote: string;
   regulatoryRefs: string[];
+  /** The reader is a third-party claimant, not our insured: the footer does not refer them to "your policy". */
+  thirdPartyClaimant?: boolean;
 }
 
 /* ───────────────────────────── Escaping ───────────────────────────── */
@@ -95,7 +97,7 @@ function footerLines(doc: LetterDoc, insurer: InsurerProfile): string[] {
   const refs = shortRefs(doc.regulatoryRefs);
   return [
     "Please keep this letter for your records. A copy is kept in your claim file.",
-    "This letter is not legal advice. Your policy documents describe your coverage in full.",
+    doc.thirdPartyClaimant ? "This letter is not legal advice." : "This letter is not legal advice. Your policy documents describe your coverage in full.",
     `${insurer.name} · NAIC Company Code ${insurer.naicCompanyCode}${refs ? ` · Regulatory reference: ${refs}` : ""}`,
   ];
 }

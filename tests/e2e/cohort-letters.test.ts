@@ -14,6 +14,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { makeInsightDeps } from "../helpers";
 import { DEFAULT_ROUTING } from "@/agents/assayer/charter";
+import { proofOfLossComplete } from "@/agents/verification/rules";
 import type { ClaimRecord, CohortResult, CommunicationRecord } from "@/core/types";
 import { PROOF_OF_LOSS_WINDOW_DAYS, REASON_CODES, SUPPORTING_DOCUMENTS_ITEM, infoRequestItems, proofOfLossOnFile } from "@/insights/cohort/reviewers";
 
@@ -67,12 +68,88 @@ describe("the full Proving Cohort: counts and information-request letters", () =
       }
       // Whatever the acknowledgment said is on file is not asked for again in the same words.
       const [ack] = letters(c, "acknowledgment");
-      if (ack && flat(ack.bodyText).includes("We have your signed proof of loss on file.")) {
+      const ackText = ack ? flat(ack.bodyText) : "";
+      if (ackText.includes("We have your signed proof of loss on file.") || ackText.includes("serve as your proof of loss")) {
         expect(text, c.id).not.toMatch(/proof of loss/i);
       }
     }
     // The six claimants who sent a signed form, and the auto claims whose estimate and photos count as proofs of loss.
     expect(onFileCount).toBeGreaterThanOrEqual(12);
+  });
+
+  it("every acknowledgment reads the proof of loss as verification then did, and promises the §7A clock that then ran", () => {
+    let documents = 0;
+    for (const c of claims) {
+      const [ack] = letters(c, "acknowledgment");
+      if (!ack || !c.intake) continue;
+      const text = flat(ack.bodyText);
+      const thirdParty = c.intake.claimant.role === "third_party";
+      const complete = proofOfLossComplete(c.submission, c.intake);
+      if (c.verification) expect(c.verification.proofOfLossComplete, c.id).toBe(complete);
+      const clock = c.compliance.clocks.find((k) => k.key === "decision_21d");
+      if (complete) {
+        // Verification started the 21 days at the notice of loss, and the acknowledgment said so before it ran.
+        expect(clock?.startedAt, c.id).toBe(c.submission.receivedAt);
+        expect(text, c.id).toMatch(/we will tell you in writing within 21 (?:business )?days of receiving (?:it|them) whether we accept or deny your claim/);
+        expect(text, c.id).not.toContain("Complete, sign and return");
+        expect(text, c.id).not.toContain("Once we receive your properly completed");
+        if (!c.submission.attachments?.some((a) => a.kind === "proof_of_loss")) {
+          documents += 1;
+          if (!thirdParty) expect(text, c.id).toContain("serve as your proof of loss, so you do not need to complete this form unless we ask you for it.");
+        }
+      } else {
+        // No proofs of loss with the notice: no §7A clock until a decision letter opens it, and no 21 days promised from the notice.
+        if (clock) expect(clock.startedAt, c.id).toBe([...letters(c, "decision_acceptance"), ...letters(c, "decision_denial")][0]?.sentAt);
+        expect(text, c.id).not.toMatch(/within 21 (?:business )?days of receiving/);
+        if (!thirdParty) expect(text, c.id).toContain("Once we receive your properly completed and signed proof of loss");
+      }
+    }
+    // The auto and property claims whose repair estimate and photos count as proofs of loss (about 30 in the cohort).
+    expect(documents).toBeGreaterThanOrEqual(20);
+  });
+
+  it("never puts the insured's proof of loss or policy duties to a third-party claimant, in any letter", () => {
+    const thirdParty = claims.filter((c) => c.intake?.claimant.role === "third_party");
+    expect(thirdParty.length).toBeGreaterThan(0);
+    for (const c of thirdParty) {
+      const sent = [...letters(c, "acknowledgment"), ...letters(c, "info_request"), ...letters(c, "status_update")];
+      expect(sent.length, c.id).toBeGreaterThan(0);
+      for (const m of sent) {
+        const text = flat(m.bodyText);
+        expect(text, `${c.id} ${m.kind}`).not.toMatch(/proof of loss|Duties After Loss|Complete, sign and return|\byour policy\b/i);
+      }
+      const ack = flat(letters(c, "acknowledgment")[0]?.bodyText ?? "");
+      expect(ack, c.id).toContain("WHAT A CLAIM AGAINST OUR INSURED NEEDS");
+    }
+  });
+
+  it("gives the Duties After Loss 60 days only to homeowners and renters insureds asked for a sworn proof of loss, with one date per claim", () => {
+    const sentence = /Your policy's Duties After Loss condition gives you (\d+) days after our request to send us your signed, sworn proof of loss/;
+    const dateOf = (text: string) => /please send it by ([A-Z][a-z]+ \d{1,2}, \d{4})\./.exec(text)?.[1];
+    let told = 0;
+    for (const c of claims) {
+      const property = c.intake?.claimant.role !== "third_party" && (c.intake?.lineOfBusiness === "homeowners" || c.intake?.lineOfBusiness === "renters");
+      const signed = c.submission.attachments?.some((a) => a.kind === "proof_of_loss") ?? false;
+      const dates = new Set<string>();
+      for (const m of [...letters(c, "acknowledgment"), ...letters(c, "info_request")]) {
+        const text = flat(m.bodyText);
+        const asked = m.kind === "info_request" ? requests(c).some((h) => (h.infoRequested ?? []).some((i) => /proof of loss/i.test(i))) : (c.intake?.missingInformation ?? []).some((i) => /proof of loss/i.test(i));
+        const match = sentence.exec(text);
+        if (!property || signed) {
+          expect(match, `${c.id} ${m.kind}`).toBeNull();
+          continue;
+        }
+        if (asked) {
+          expect(match?.[1], `${c.id} ${m.kind}`).toBe(String(PROOF_OF_LOSS_WINDOW_DAYS));
+          told += 1;
+        }
+        const date = dateOf(text);
+        if (match && date) dates.add(date);
+      }
+      // The days run from the first request, so the acknowledgment and the request give the same date.
+      expect(dates.size, c.id).toBeLessThanOrEqual(1);
+    }
+    expect(told).toBeGreaterThanOrEqual(6);
   });
 
   it("explains a request for amount documents as an amount request, except on a theft", () => {

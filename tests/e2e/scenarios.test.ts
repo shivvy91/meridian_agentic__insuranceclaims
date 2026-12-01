@@ -184,6 +184,17 @@ describe("suspicious-theft — documents requested on day 0, §7B letter, Duties
     ]);
   });
 
+  it("tells Priya, in the acknowledgment and the request, the Duties After Loss 60 days and the date they end, which the day-61 denial comes after", () => {
+    const claim = claimOf("suspicious-theft");
+    const sixty = `Your policy's Duties After Loss condition gives you 60 days after our request to send us your signed, sworn proof of loss: please send it by ${longDate(at(60))}.`;
+    for (const kind of ["acknowledgment", "info_request"] as const) {
+      const [letter] = letters(claim, kind);
+      expect(letter.sentAt).toBe(T0.toISOString());
+      expect(letter.bodyText.replace(/\s+/g, " "), kind).toContain(sixty);
+    }
+    expect(new Date(claim.decision!.decidedAt).getTime()).toBeGreaterThan(at(60).getTime());
+  });
+
   it("gets its 45-day §7B status letter on time, before the denial, without repeating the item list in the reason", () => {
     const claim = claimOf("suspicious-theft");
     const [status] = letters(claim, "status_update");
@@ -243,6 +254,18 @@ describe("lapsed-policy — deny recommendation confirmed", () => {
     expect(denial.bodyText).toContain("Policy Period and Territory");
     expect(claim.status).toBe("closed");
   });
+
+  it("acknowledges the dealer estimate and photos as the proof of loss, as verification then did, with the 21 days from the notice", () => {
+    const claim = claimOf("lapsed-policy");
+    const ack = letters(claim, "acknowledgment")[0].bodyText.replace(/\s+/g, " ");
+    expect(ack).toContain("The repair estimate and photos you sent with your claim serve as your proof of loss, so you do not need to complete this form unless we ask you for it.");
+    expect(ack).toContain("Your repair estimate and photos serve as your proof of loss, so we will tell you in writing within 21 business days of receiving them");
+    expect(ack).not.toContain("Complete, sign and return");
+    // A Personal Auto Policy: its duties condition fixes no period, so none is stated.
+    expect(ack).not.toMatch(/Duties After Loss|60 days/);
+    expect(atGate["lapsed-policy"].verification?.proofOfLossComplete).toBe(true);
+    expect(claim.compliance.clocks.find((c) => c.key === "decision_21d")?.startedAt).toBe(claim.submission.receivedAt);
+  });
 });
 
 describe("incomplete-renters — request info, §7B status letters", () => {
@@ -263,6 +286,10 @@ describe("incomplete-renters — request info, §7B status letters", () => {
     expect(items).toContain("Signed proof of loss form (link provided in this letter)");
     expect(items.join(" ")).not.toMatch(/enclosed/i);
     for (const item of items) expect(request.bodyText).toContain(item);
+    // A renters (HO-4) insured asked for the sworn proof of loss is told the 60 days and the date, the same in both letters.
+    const sixty = `Your policy's Duties After Loss condition gives you 60 days after our request to send us your signed, sworn proof of loss: please send it by ${longDate(at(60))}.`;
+    expect(request.bodyText.replace(/\s+/g, " ")).toContain(sixty);
+    expect(letters(claim, "acknowledgment")[0].bodyText.replace(/\s+/g, " ")).toContain(sixty);
     expect(claim.run.steps.find((s) => s.id === "human_review")?.status).toBe("waiting");
     expect((await meridian.reviewQueue()).map((c) => c.id)).toEqual([claim.id]);
   });
