@@ -611,7 +611,9 @@ export interface SlaSweepResult {
 export interface DashboardMetrics {
   totalClaims: number;
   byStatus: Record<ClaimStatus, number>;
-  straightThroughRate: number; // 0..1 of decided claims
+  straightThroughRate: number; // 0..1: straightThroughClaims / decidedClaims (0 when nothing is decided)
+  straightThroughClaims: number; // decided claims the straight-through policy decided
+  decidedClaims: number; // claims with a decision
   avgGradeScore: number | null;
   humanAgreementRate: number | null; // share of calibration-log entries where human agreed with agent
   slaMetRate: number | null; // met / (met + breached)

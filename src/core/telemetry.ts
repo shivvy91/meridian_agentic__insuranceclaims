@@ -15,7 +15,7 @@
  *  - cost           — only when per-million-token prices are supplied (MERIDIAN_LLM_*_USD_PER_MTOK); nothing here
  *                     knows any model's price.
  */
-import { headlineGrade } from "./metrics";
+import { headlineGrade, straightThroughOfDecided } from "./metrics";
 import type { AgentId, AuditEvent, ClaimRecord, CalibrationEntry, FraudSignal, LetterGrade, StepId } from "./types";
 
 /* ───────────────────────────── LLM call records ───────────────────────────── */
@@ -501,7 +501,10 @@ export interface AiQualitySummary {
     narrativeModes: { llm: number; simulated: number; other: number };
   };
   confidence: { intake: ConfidenceStats; verification: ConfidenceStats };
+  /** Routing at the latest pre-decision grade; `straightThroughRate` here is a share of routed claims. */
   routing: { routed: number; straightThrough: number; humanReview: number; notYetRouted: number; straightThroughRate: number | null };
+  /** The "Straight-through" KPI: a share of decided claims, the same figure as the Command Center (`straightThroughOfDecided`). */
+  decided: { claims: number; straightThrough: number; straightThroughRate: number | null };
   recommendations: { verified: number; approve: number; deny: number; investigate: number };
   fraudSignals: FraudSignalFrequency[];
   claimsWithFraudSignals: number;
@@ -555,6 +558,7 @@ export function summarizeAiQuality(claims: readonly ClaimRecord[], decisions: re
     else if (decision === "human_review") humanReview += 1;
   }
   const routed = straightThrough + humanReview;
+  const decidedTally = straightThroughOfDecided(claims);
 
   const verified = claims.filter((c) => c.verification !== undefined);
   const recommendations = { verified: verified.length, approve: 0, deny: 0, investigate: 0 };
@@ -598,6 +602,7 @@ export function summarizeAiQuality(claims: readonly ClaimRecord[], decisions: re
       verification: confidenceStats(verified.map((c) => ({ value: c.verification!.confidence, mode: c.verification!.mode }))),
     },
     routing: { routed, straightThrough, humanReview, notYetRouted: claims.length - routed, straightThroughRate: ratio(straightThrough, routed) },
+    decided: { claims: decidedTally.decided, straightThrough: decidedTally.straightThrough, straightThroughRate: decidedTally.rate },
     recommendations,
     fraudSignals: [...signals]
       .map(([code, s]) => ({ code, claims: s.claims, share: s.claims / verified.length, maxSeverity: s.maxSeverity }))
@@ -635,9 +640,14 @@ export interface EvalMetricView {
 export interface EvalReportView {
   generatedAt?: string;
   mode?: string;
+  /** The split the run covered (`filter.split`, e.g. "all"): what `cases` and `failingCases` count. */
   split?: string;
+  /** The split the threshold gate scored (`gate.split`, e.g. "dev"): what the recorded verdicts and gate values cover. */
+  gateSplit?: string;
   cases?: number;
   failingCases?: number;
+  /** Cases and failing cases per dataset split, in first-seen order; empty when case results carry no split. */
+  bySplit: { split: string; cases: number; failing: number }[];
   /** Overall threshold verdict (as recorded, else derived from per-metric verdicts). */
   passed?: boolean;
   /** Thresholded metrics first, in report order. */
@@ -758,7 +768,9 @@ function thresholdMap(source: unknown): Map<string, { threshold: number; directi
 
 export function parseEvalReport(raw: unknown): EvalReportView | null {
   if (!isObj(raw)) return null;
-  const meta = [raw, raw.meta, raw.run, raw.config, raw.environment, raw.summary];
+  // `filter` holds the split the run covered and `execution` the mode (evals/lib/report.ts). The gate's split is a
+  // different thing, read separately below, so `gate` is deliberately not a metadata source.
+  const meta = [raw, raw.meta, raw.run, raw.config, raw.environment, raw.summary, raw.filter, raw.execution];
 
   const metricSource = [raw.metrics, isObj(raw.summary) ? raw.summary.metrics : undefined, raw.headline].find(isObj);
   const metrics = flattenMetrics(metricSource);
@@ -797,7 +809,18 @@ export function parseEvalReport(raw: unknown): EvalReportView | null {
 
   const results = [raw.cases, raw.results, raw.caseResults, raw.perCase].find(Array.isArray) as unknown[] | undefined;
   const cases = results?.length ?? firstOf(meta, ["caseCount", "totalCases", "cases"], num);
-  const failingCases = Array.isArray(raw.failures) ? raw.failures.length : results?.filter((r) => isObj(r) && (r.pass === false || r.passed === false)).length;
+  const isFailing = (r: unknown) => isObj(r) && (r.pass === false || r.passed === false);
+  const failingCases = Array.isArray(raw.failures) ? raw.failures.length : results?.filter(isFailing).length;
+
+  const bySplit = new Map<string, { split: string; cases: number; failing: number }>();
+  for (const r of results ?? []) {
+    const split = isObj(r) ? text(r.split) : undefined;
+    if (!split) continue;
+    const entry = bySplit.get(split) ?? { split, cases: 0, failing: 0 };
+    entry.cases += 1;
+    if (isFailing(r)) entry.failing += 1;
+    bySplit.set(split, entry);
+  }
 
   const verdicts = metrics.map((m) => m.pass).filter((p): p is boolean => p !== undefined);
   const recorded = firstOf([raw, raw.summary, raw.gate, raw.ci], ["passed", "pass", "ok", "thresholdsPassed", "allPassed"], bool);
@@ -806,8 +829,10 @@ export function parseEvalReport(raw: unknown): EvalReportView | null {
     generatedAt: firstOf(meta, ["generatedAt", "generated_at", "runAt", "ranAt", "date", "createdAt", "timestamp", "startedAt", "finishedAt"], text),
     mode: firstOf(meta, ["mode", "executionMode", "llmMode"], text),
     split: firstOf(meta, ["split"], text),
+    gateSplit: firstOf([raw.gate, raw.ci], ["split"], text),
     cases,
     failingCases,
+    bySplit: [...bySplit.values()],
     passed: recorded ?? (verdicts.length > 0 ? verdicts.every(Boolean) : undefined),
     metrics: [...metrics.filter((m) => m.threshold !== undefined), ...metrics.filter((m) => m.threshold === undefined)],
   };

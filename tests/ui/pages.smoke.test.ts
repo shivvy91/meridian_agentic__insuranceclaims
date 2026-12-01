@@ -85,6 +85,16 @@ describe("pages (seeded demo)", () => {
     }
     expect(html).toMatch(/<code class="mono">[a-z_]+\.[a-z_.]+<\/code>/);
     expect(html).toContain("clock due in");
+    // The straight-through KPI shows its counts; the ledger count is formatted like /audit's.
+    const { getMeridian } = await import("@/core/runtime");
+    const [metrics, ledger] = await Promise.all([getMeridian().metrics(), getMeridian().verifyLedger()]);
+    expect(html).toContain(`${metrics.straightThroughClaims} of ${metrics.decidedClaims} decided claims`);
+    expect(html).toContain(`${ledger.count.toLocaleString("en-US")} events · head`);
+    // No cohort: the feed is "Latest activity" and every event on these real claims shows an age, not a date.
+    expect(html).toContain("Latest activity");
+    expect(html).not.toContain("Live activity");
+    expect(html).not.toContain("simulated date");
+    expect(html).not.toMatch(/class="feed-time"[^>]*>[A-Z][a-z]{2} \d{1,2}, \d{4}</);
   });
 
   it("Claims list renders every claim and filters by status", async () => {

@@ -378,7 +378,7 @@ function QualityCard({ q }: { q: AiQualitySummary }) {
             <KpiTile label="Human override rate" value={pct(dl.overrideRate)} hint="direction change or > 5% payout delta" tone={dl.overridden > 0 ? "warning" : undefined} />
           </div>
           <div role="listitem">
-            <KpiTile label="Straight-through" value={pct(q.routing.straightThroughRate)} hint={`${q.routing.straightThrough} of ${q.routing.routed} routed claims`} tone="info" />
+            <KpiTile label="Straight-through" value={pct(q.decided.straightThroughRate)} hint={`${q.decided.straightThrough} of ${q.decided.claims} decided claims`} tone="info" />
           </div>
           <div role="listitem">
             <KpiTile label="Avg grade" value={q.grades.averageScore === null ? "—" : Math.round(q.grades.averageScore)} hint={`${q.grades.graded} graded claims (headline grade)`} tone="accent" />
@@ -484,8 +484,8 @@ function QualityCard({ q }: { q: AiQualitySummary }) {
               </ul>
             )}
             <p className="small muted">
-              Each override is a Calibration Log entry; repeated reason codes merge into Process Charter amendments on the{" "}
-              <Link href="/charter">Assayer</Link> page.
+              Each override is a Calibration Log entry; repeated reason codes merge into charter amendments on the <Link href="/charter">Process Charter</Link>{" "}
+              page.
             </p>
           </div>
         </div>

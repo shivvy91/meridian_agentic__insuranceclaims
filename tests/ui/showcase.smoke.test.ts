@@ -115,6 +115,16 @@ describe("pages over a hydrated showcase store", () => {
     expect(html).toContain("waiting for a human decision");
     // The feed's latest events are dated at the end of the cohort: never "in N days" from today.
     expect(html).not.toMatch(/class="feed-time"[^>]*>in \d/);
+    // Nor "just now" on every visit: while the cohort's clock is ahead of the wall clock, cohort events show their date.
+    expect(html).toContain("Latest activity");
+    expect(html).not.toMatch(/class="feed-time"[^>]*>just now</);
+    const { getMeridian } = await import("@/core/runtime");
+    const [cohort, ledger] = await Promise.all([getMeridian().cohortStatus(), getMeridian().verifyLedger()]);
+    if (cohort.endsAt && Date.parse(cohort.endsAt) > Date.now()) {
+      expect(html).toContain("synthetic cohort events show their simulated date");
+      expect(html).toMatch(/class="feed-time"[^>]*>[A-Z][a-z]{2} \d{1,2}, \d{4}</);
+    }
+    expect(html).toContain(`${ledger.count.toLocaleString("en-US")} events · head`);
   });
 
   it("Claims, the review queue and a claim file never say a claim was received in the future", async () => {

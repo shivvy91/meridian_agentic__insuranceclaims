@@ -23,7 +23,7 @@ import type { MeridianService } from "@/core/service";
 import type { AuditEvent, ClaimRecord, CalibrationEntry, ExecutionMode, HumanReviewInput } from "@/core/types";
 import { DEMO_SCENARIOS } from "@/data/scenarios";
 import { AiTracePanel } from "@/components/claim/AiTracePanel";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -295,6 +295,7 @@ describe("summarizeAiQuality (synthetic calibration log)", () => {
       { reasonCode: "unspecified", count: 1 },
     ]);
     expect(q.routing.straightThroughRate).toBeNull();
+    expect(q.decided).toEqual({ claims: 0, straightThrough: 0, straightThroughRate: null });
     expect(q.confidence.verification.average).toBeNull();
   });
 });
@@ -318,7 +319,8 @@ describe("parseEvalReport", () => {
       cases: [{ pass: true }, { pass: false }, { pass: true }],
     });
     expect(view).not.toBeNull();
-    expect(view).toMatchObject({ generatedAt: "2026-11-29T10:00:00.000Z", mode: "simulated", split: "all", cases: 3, failingCases: 1, passed: false });
+    expect(view).toMatchObject({ generatedAt: "2026-11-29T10:00:00.000Z", mode: "simulated", split: "all", cases: 3, failingCases: 1, passed: false, bySplit: [] });
+    expect(view?.gateSplit).toBeUndefined();
     const byKey = Object.fromEntries(view!.metrics.map((m) => [m.key, m]));
     expect(byKey["extraction.lossTypeAccuracy"]).toMatchObject({ value: 0.9, threshold: 0.85, direction: "min", pass: true, kind: "ratio", sample: { hits: 27, total: 30 } });
     expect(byKey["verification.recommendationAccuracy"]).toMatchObject({ pass: false, note: "below min 0.85" });
@@ -327,6 +329,50 @@ describe("parseEvalReport", () => {
     expect(Object.keys(byKey).some((k) => k.includes("confusion"))).toBe(false);
     // Thresholded metrics come first.
     expect(view!.metrics.slice(0, 3).every((m) => m.threshold !== undefined)).toBe(true);
+  });
+
+  it("keeps the gate's split apart from the run's split, and counts cases and failures per split (evals/lib/report.ts shape)", () => {
+    const view = parseEvalReport({
+      generatedAt: "2026-11-29T16:38:30.845Z",
+      filter: { split: "all", cases: [] },
+      execution: { mode: "simulated", engine: "rules" },
+      metrics: { all: { casePassRate: { value: 0.8, hits: 4, total: 5 } }, dev: { casePassRate: { value: 1, hits: 2, total: 2 } }, holdout: { casePassRate: { value: 2 / 3, hits: 2, total: 3 } } },
+      gate: {
+        split: "dev",
+        pass: true,
+        outcomes: [
+          { metric: "casePassRate", value: 1, rule: { min: 0.95 }, pass: true },
+          { metric: "routing.straightThroughFalsePositives", value: 0, rule: { max: 0 }, pass: true },
+        ],
+      },
+      cases: [
+        { id: "a", split: "dev", pass: true },
+        { id: "b", split: "holdout", pass: false },
+        { id: "c", split: "dev", pass: true },
+        { id: "d", split: "holdout", pass: true },
+        { id: "e", split: "holdout", pass: true },
+      ],
+    });
+    expect(view).toMatchObject({ mode: "simulated", split: "all", gateSplit: "dev", cases: 5, failingCases: 1, passed: true });
+    expect(view!.bySplit).toEqual([
+      { split: "dev", cases: 2, failing: 0 },
+      { split: "holdout", cases: 3, failing: 1 },
+    ]);
+    // The gate's values and verdicts are unchanged: they stay the dev results the gate recorded.
+    const byKey = Object.fromEntries(view!.metrics.map((m) => [m.key, m]));
+    expect(byKey.casePassRate).toMatchObject({ value: 1, threshold: 0.95, pass: true });
+    expect(byKey["routing.straightThroughFalsePositives"]).toMatchObject({ value: 0, threshold: 0, direction: "max", pass: true });
+    expect(byKey["holdout.casePassRate"]).toMatchObject({ value: 2 / 3, sample: { hits: 2, total: 3 } });
+  });
+
+  it("reads the shipped report's gate split, mode and per-split case counts consistently", () => {
+    const raw = JSON.parse(readFileSync(join(process.cwd(), "evals/reports/latest.json"), "utf8"));
+    const view = parseEvalReport(raw)!;
+    expect(view.gateSplit).toBe(raw.gate.split);
+    expect(view.mode).toBe(raw.execution.mode);
+    expect(view.split).toBe(raw.filter.split);
+    expect(view.bySplit.reduce((n, s) => n + s.cases, 0)).toBe(view.cases);
+    expect(view.bySplit.reduce((n, s) => n + s.failing, 0)).toBe(view.failingCases);
   });
 
   it("derives verdicts from a thresholds map when the report records none", () => {
@@ -392,6 +438,8 @@ describe("demo pipeline: telemetry reconciles with the audit ledger", () => {
     expect(q.claims).toBe(5);
     expect(q.calibrationLog.entries).toBe(decisions.length);
     expect(q.calibrationLog.agreementRate).toBe(metrics.humanAgreementRate);
+    // The AI Operations "Straight-through" tile and the Command Center KPI are the same figure over decided claims.
+    expect(q.decided).toEqual({ claims: metrics.decidedClaims, straightThrough: metrics.straightThroughClaims, straightThroughRate: metrics.straightThroughRate });
     expect(Object.values(q.grades.distribution).reduce((a, b) => a + b, 0)).toBe(q.grades.graded);
     expect(q.grades.graded).toBe(5);
     // Only the clean auto claim is routed straight-through (BUILD_SPEC §3.4).
@@ -427,5 +475,13 @@ describe("AI Operations page (server render, seeded singleton)", () => {
       expect(html).toContain(text);
     }
     expect(html).toContain("MERIDIAN_LLM_INPUT_USD_PER_MTOK");
+    const metrics = await getMeridian().metrics();
+    expect(html).toContain(`${metrics.straightThroughClaims} of ${metrics.decidedClaims} decided claims`);
+    expect(html).not.toContain("routed claims");
+    expect(html).toContain('<a href="/charter">Process Charter</a>');
+    // The evaluation card says what each figure covers (the shipped report gates the dev split).
+    expect(html).toContain("cases across all splits");
+    expect(html).toContain("thresholds scored on the dev split");
+    expect(html).toContain("reported, not gated");
   });
 });

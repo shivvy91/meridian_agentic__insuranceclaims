@@ -6,7 +6,7 @@ import { CharterFlowStrip } from "@/components/dashboard/CharterFlowStrip";
 import { StatusBreakdown } from "@/components/dashboard/StatusBreakdown";
 import { Card, EmptyState, KpiTile, PageHeader } from "@/components/ui";
 import { getMeridian } from "@/core/runtime";
-import type { DashboardMetrics } from "@/core/types";
+import type { AuditEvent, DashboardMetrics } from "@/core/types";
 import { displayClock, nowForClaim, nowForEvent } from "@/lib/display-clock";
 import { claimantName, nextDeadline } from "@/lib/claims-view";
 import { formatCents, formatCountdown, formatPercent, shortHash } from "@/lib/format";
@@ -28,7 +28,12 @@ function Kpis({ metrics, ledger }: { metrics: DashboardMetrics; ledger: { count:
         <KpiTile label="Claims" value={metrics.totalClaims} hint={`${open} open · ${waiting} with a person`} tone="accent" />
       </div>
       <div role="listitem">
-        <KpiTile label="Straight-through" value={formatPercent(metrics.straightThroughRate)} hint="of decided claims" tone="info" />
+        <KpiTile
+          label="Straight-through"
+          value={metrics.decidedClaims === 0 ? "—" : formatPercent(metrics.straightThroughRate)}
+          hint={`${metrics.straightThroughClaims} of ${metrics.decidedClaims} decided claims`}
+          tone="info"
+        />
       </div>
       <div role="listitem">
         <KpiTile
@@ -56,7 +61,7 @@ function Kpis({ metrics, ledger }: { metrics: DashboardMetrics; ledger: { count:
         <KpiTile
           label="Ledger integrity"
           value={metrics.ledgerOk ? "Verified" : "Broken"}
-          hint={metrics.ledgerOk ? `${ledger.count} events · head ${shortHash(ledger.headHash, 8)}` : `chain breaks at seq ${ledger.brokenAtSeq ?? "?"}`}
+          hint={metrics.ledgerOk ? `${ledger.count.toLocaleString("en-US")} events · head ${shortHash(ledger.headHash, 8)}` : `chain breaks at seq ${ledger.brokenAtSeq ?? "?"}`}
           tone={metrics.ledgerOk ? "success" : "danger"}
         />
       </div>
@@ -77,6 +82,10 @@ export default async function CommandCenterPage() {
     meridian.listClaims(),
   ]);
   const clock = displayClock(new Date(), cohort, claims);
+  // An event measured from a simulated present ahead of the wall clock (cohort history) shows its date, not an age:
+  // every such event would otherwise read "just now" or "1 day ago" on every visit (ADR 0016, "Time").
+  const onSimulatedClock = (e: AuditEvent) => nowForEvent(clock, e).getTime() !== clock.wall.getTime();
+  const simulatedAhead = clock.simulated.getTime() > clock.wall.getTime();
   const agents = meridian.agents();
   const isEmpty = metrics.totalClaims === 0;
   const urgent = queue[0];
@@ -154,8 +163,8 @@ export default async function CommandCenterPage() {
 
       <div className="grid-2 dashboard-split">
         <Card
-          title="Live activity"
-          subtitle="Latest events on the hash-chained audit ledger"
+          title="Latest activity"
+          subtitle={`Latest events on the hash-chained audit ledger${simulatedAhead ? " · synthetic cohort events show their simulated date" : ""}`}
           actions={
             <Link href="/audit" className="small">
               Audit ledger →
@@ -163,7 +172,7 @@ export default async function CommandCenterPage() {
           }
         >
           {events.length > 0 ? (
-            <ActivityFeed events={[...events].reverse()} agents={agents} nowFor={(e) => nowForEvent(clock, e)} />
+            <ActivityFeed events={[...events].reverse()} agents={agents} nowFor={(e) => nowForEvent(clock, e)} absolute={onSimulatedClock} />
           ) : (
             <p className="muted small">No events yet. Every agent action, decision, letter, and payment will appear here.</p>
           )}

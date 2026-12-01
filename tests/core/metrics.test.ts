@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLAIM_STATUSES, computeMetrics, emptyStatusCounts, headlineGrade } from "@/core/metrics";
+import { CLAIM_STATUSES, computeMetrics, emptyStatusCounts, headlineGrade, straightThroughOfDecided } from "@/core/metrics";
 import type { ClaimRecord, ClaimStatus, CalibrationEntry, GradeReport, SlaClock } from "@/core/types";
 
 const AT = "2026-11-01T00:00:00.000Z";
@@ -68,6 +68,8 @@ describe("computeMetrics", () => {
       totalClaims: 0,
       byStatus: emptyStatusCounts(),
       straightThroughRate: 0,
+      straightThroughClaims: 0,
+      decidedClaims: 0,
       avgGradeScore: null,
       humanAgreementRate: null,
       slaMetRate: null,
@@ -102,12 +104,20 @@ describe("computeMetrics", () => {
     expect(m.totalClaims).toBe(5);
     expect(m.byStatus).toMatchObject({ closed: 2, paid: 1, approved: 1, awaiting_human: 1, failed: 0 });
     expect(m.straightThroughRate).toBe(1 / 4);
+    // The KPI shows its numerator and denominator: decided claims only ("wait" has no decision yet).
+    expect(m).toMatchObject({ straightThroughClaims: 1, decidedClaims: 4 });
+    expect(straightThroughOfDecided(claims)).toEqual({ decided: 4, straightThrough: 1, rate: 1 / 4 });
     expect(m.avgGradeScore).toBe(82.5); // final 94 (not pre 80) and 71
     expect(m.humanAgreementRate).toBe(0.5);
     expect(m.slaMetRate).toBe(4 / 5);
     expect(m.openSlaClocks).toBe(1);
     expect(m.totalPaidCents).toBe(268_000 + 1_620_000); // processing payouts are not "paid"
     expect(m.ledgerOk).toBe(false);
+  });
+
+  it("has no straight-through rate until a claim is decided (the dashboard reports 0)", () => {
+    expect(straightThroughOfDecided([claim("wait", "awaiting_human")])).toEqual({ decided: 0, straightThrough: 0, rate: null });
+    expect(computeMetrics([claim("wait", "awaiting_human")], [], true)).toMatchObject({ straightThroughRate: 0, straightThroughClaims: 0, decidedClaims: 0 });
   });
 
   it("rounds the average grade to one decimal", () => {

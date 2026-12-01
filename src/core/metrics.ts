@@ -32,12 +32,21 @@ export function isStraightThrough(claim: ClaimRecord): boolean {
 const ratio = (num: number, den: number): number | null => (den === 0 ? null : num / den);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
+/**
+ * Straight-through share of decided claims: decided claims the straight-through policy decided, over every decided
+ * claim. The one definition behind the "Straight-through" KPI on the Command Center, /api/metrics and AI Operations.
+ */
+export function straightThroughOfDecided(claims: readonly ClaimRecord[]): { decided: number; straightThrough: number; rate: number | null } {
+  const decided = claims.filter((c) => c.decision !== undefined);
+  const straightThrough = decided.filter(isStraightThrough).length;
+  return { decided: decided.length, straightThrough, rate: ratio(straightThrough, decided.length) };
+}
+
 export function computeMetrics(claims: readonly ClaimRecord[], decisions: readonly CalibrationEntry[], ledgerOk: boolean): DashboardMetrics {
   const byStatus = emptyStatusCounts();
   for (const c of claims) byStatus[c.status] += 1;
 
-  const decided = claims.filter((c) => c.decision !== undefined);
-  const straightThrough = decided.filter(isStraightThrough).length;
+  const straightThrough = straightThroughOfDecided(claims);
 
   const gradeScores = claims.map(headlineGrade).filter((g): g is GradeReport => g !== undefined).map((g) => g.overallScore);
   const avgGrade = ratio(
@@ -52,7 +61,9 @@ export function computeMetrics(claims: readonly ClaimRecord[], decisions: readon
   return {
     totalClaims: claims.length,
     byStatus,
-    straightThroughRate: ratio(straightThrough, decided.length) ?? 0,
+    straightThroughRate: straightThrough.rate ?? 0,
+    straightThroughClaims: straightThrough.straightThrough,
+    decidedClaims: straightThrough.decided,
     avgGradeScore: avgGrade === null ? null : round1(avgGrade),
     humanAgreementRate: ratio(decisions.filter((d) => d.agreed).length, decisions.length),
     slaMetRate: ratio(met, met + breached),

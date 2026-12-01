@@ -21,13 +21,49 @@ function Verdict({ pass }: { pass?: boolean }) {
   return <Badge tone={pass ? "success" : "danger"}>{pass ? "Pass" : "Below threshold"}</Badge>;
 }
 
-function MetricsTable({ metrics }: { metrics: EvalMetricView[] }) {
+/** The gate scored a subset of the run (e.g. dev), so its verdicts do not describe every case counted above them. */
+const partialGate = (r: EvalReportView) => r.gateSplit !== undefined && r.gateSplit !== "all" && r.gateSplit !== r.split;
+
+/** "55 cases across all splits (dev 29 · holdout 26)": what the case count covers. */
+function casesScope(r: EvalReportView): string {
+  const n = `${formatCount(r.cases)}${r.split && r.split !== "all" ? ` ${r.split}` : ""} case${r.cases === 1 ? "" : "s"}`;
+  const breakdown = r.bySplit.length > 1 ? ` (${r.bySplit.map((s) => `${s.split} ${formatCount(s.cases)}`).join(" · ")})` : "";
+  if (r.split === "all") return `${n} across all splits${breakdown}`;
+  return r.split ? n : `${n}${breakdown}`;
+}
+
+/** "3 failing, all in holdout" / "3 failing: dev 1 · holdout 2": which split the failing cases are in. */
+function failingScope(r: EvalReportView): string {
+  const n = r.failingCases ?? 0;
+  const where = r.bySplit.filter((s) => s.failing > 0);
+  if (n === 0 || where.length === 0 || where.reduce((sum, s) => sum + s.failing, 0) !== n) return `${formatCount(n)} failing`;
+  if (where.length === 1) return `${formatCount(n)} failing, ${n === 1 ? "in" : "all in"} ${where[0].split}`;
+  return `${formatCount(n)} failing: ${where.map((s) => `${s.split} ${formatCount(s.failing)}`).join(" · ")}`;
+}
+
+const passingOf = (s: EvalReportView["bySplit"][number]) => `${formatCount(s.cases - s.failing)} of ${formatCount(s.cases)} cases pass`;
+
+/** Which split the threshold verdicts cover, and that the other splits are reported but not gated. */
+function GateScope({ r }: { r: EvalReportView }) {
+  if (!partialGate(r)) return null;
+  const gated = r.bySplit.find((s) => s.split === r.gateSplit);
+  const others = r.bySplit.filter((s) => s.split !== r.gateSplit);
+  return (
+    <p className="small muted">
+      The gate scores the <strong>{r.gateSplit}</strong> split only{gated ? ` (${passingOf(gated)})` : ""}, so every thresholded row below is a {r.gateSplit} result.
+      {others.length > 0 && ` Other splits are reported, not gated: ${others.map((s) => `${s.split} ${passingOf(s)}`).join("; ")}.`}
+    </p>
+  );
+}
+
+function MetricsTable({ metrics, gateSplit }: { metrics: EvalMetricView[]; gateSplit?: string }) {
   const shown = metrics.slice(0, MAX_METRICS);
   return (
     <div className="table-wrap">
       <table className="table">
         <caption>
-          Headline metrics{metrics.length > shown.length ? ` (${shown.length} of ${metrics.length}; thresholded metrics first)` : ""}
+          Headline metrics{gateSplit ? ` · thresholds scored on ${gateSplit === "all" ? "all splits" : `the ${gateSplit} split`}` : ""}
+          {metrics.length > shown.length ? ` (${shown.length} of ${metrics.length}; thresholded metrics first)` : ""}
         </caption>
         <thead>
           <tr>
@@ -90,12 +126,17 @@ export function EvalCard({ load, reportPath }: { load: EvalLoad; reportPath: str
   }
   const r = load.report;
   const failing = r.metrics.filter((m) => m.pass === false).length;
+  const gateLabel = partialGate(r) ? ` (${r.gateSplit} split)` : "";
   return (
     <Card
       id="evaluation"
       title="Offline evaluation"
       subtitle={subtitle}
-      actions={r.passed === undefined ? undefined : <Badge tone={r.passed ? "success" : "danger"}>{r.passed ? "All thresholds met" : `${failing || "Some"} threshold${failing === 1 ? "" : "s"} missed`}</Badge>}
+      actions={
+        r.passed === undefined ? undefined : (
+          <Badge tone={r.passed ? "success" : "danger"}>{r.passed ? `All thresholds met${gateLabel}` : `${failing || "Some"} threshold${failing === 1 ? "" : "s"} missed${gateLabel}`}</Badge>
+        )
+      }
     >
       <div className="stack-sm">
         <div className="ai-eval-meta small">
@@ -104,16 +145,20 @@ export function EvalCard({ load, reportPath }: { load: EvalLoad; reportPath: str
               Mode: {r.mode}
             </Badge>
           )}
-          {r.split && <Badge>Split: {r.split}</Badge>}
-          {r.cases !== undefined && <span className="muted">{formatCount(r.cases)} cases</span>}
-          {r.failingCases !== undefined && <span className="muted">· {formatCount(r.failingCases)} failing</span>}
+          {r.cases !== undefined && <span className="muted">{casesScope(r)}</span>}
+          {r.failingCases !== undefined && <span className="muted">· {failingScope(r)}</span>}
           {r.generatedAt && (
             <span className="muted">
               · run <time dateTime={r.generatedAt}>{formatDateTime(r.generatedAt)}</time>
             </span>
           )}
         </div>
-        {r.metrics.length > 0 ? <MetricsTable metrics={r.metrics} /> : <p className="small muted">The report has no headline metrics this page recognizes.</p>}
+        <GateScope r={r} />
+        {r.metrics.length > 0 ? (
+          <MetricsTable metrics={r.metrics} gateSplit={r.gateSplit} />
+        ) : (
+          <p className="small muted">The report has no headline metrics this page recognizes.</p>
+        )}
         <p className="small muted">
           Read from <code className="ai-code">{reportPath}</code>. Re-run <code className="ai-code">npm run eval</code> after changing an agent, a prompt or a
           threshold; <code className="ai-code">npm run eval:ci</code> fails the build when a metric drops below its threshold.

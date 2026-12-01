@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { AgentDescriptor } from "@/core/agent";
 import type { AuditEvent } from "@/core/types";
 import { ModeBadge } from "@/components/ui";
-import { formatDateTime, formatRelative, titleCase } from "@/lib/format";
+import { formatDate, formatDateTime, formatRelative, titleCase } from "@/lib/format";
 
 function actorLabel(event: AuditEvent, agents: AgentDescriptor[]): string {
   if (event.actor.type === "agent") return agents.find((a) => a.id === event.actor.id)?.name ?? event.actor.id;
@@ -15,8 +15,21 @@ function titleForSystem(id: string): string {
   return known[id] ?? titleCase(id);
 }
 
-/** Latest audit events, newest first. `nowFor` picks the clock each event's age is measured from (src/lib/display-clock.ts). */
-export function ActivityFeed({ events, agents, nowFor }: { events: AuditEvent[]; agents: AgentDescriptor[]; nowFor: (event: AuditEvent) => Date }) {
+/**
+ * Latest audit events, newest first. `nowFor` picks the clock each event's age is measured from (src/lib/display-clock.ts);
+ * events for which `absolute` returns true (synthetic history on a simulated clock) show their date instead of an age.
+ */
+export function ActivityFeed({
+  events,
+  agents,
+  nowFor,
+  absolute,
+}: {
+  events: AuditEvent[];
+  agents: AgentDescriptor[];
+  nowFor: (event: AuditEvent) => Date;
+  absolute?: (event: AuditEvent) => boolean;
+}) {
   return (
     <ul className="feed">
       {events.map((e) => (
@@ -41,7 +54,7 @@ export function ActivityFeed({ events, agents, nowFor }: { events: AuditEvent[];
             </span>
           </div>
           <time className="feed-time" dateTime={e.ts} title={formatDateTime(e.ts)}>
-            {formatRelative(e.ts, nowFor(e))}
+            {absolute?.(e) ? formatDate(e.ts) : formatRelative(e.ts, nowFor(e))}
           </time>
         </li>
       ))}
