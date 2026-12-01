@@ -23,7 +23,10 @@ function Kpis({ metrics, ledger }: { metrics: DashboardMetrics; ledger: { count:
   const open = metrics.totalClaims - metrics.byStatus.closed;
   const withReviewer = metrics.byStatus.awaiting_human;
   const withClaimant = metrics.byStatus.info_requested;
-  const claimsHint = `${open} open · ${withReviewer} with a reviewer${withClaimant > 0 ? ` · ${withClaimant} awaiting the claimant` : ""}`;
+  // Short enough for one line in the tile; a zero part is left out ("23 open · 4 to decide · 19 need info").
+  const claimsHint = [`${open} open`, withReviewer > 0 && `${withReviewer} to decide`, withClaimant > 0 && `${withClaimant} ${withClaimant === 1 ? "needs" : "need"} info`]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div className="kpi-grid" role="list" aria-label="Key metrics">
       <div role="listitem">
